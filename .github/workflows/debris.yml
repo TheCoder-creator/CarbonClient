@@ -9,6 +9,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      EAGLER_BUILD_CAP_MIB: '12288'
+      EAGLER_LINK_HEAP_MIB: '10240'
+      EAGLER_SERVER_LINK_HEAP_MIB: '10240'
     steps:
       - uses: actions/checkout@v4
         with:
