@@ -14,10 +14,17 @@ for(let start=0;start<file.length;start+=size){
 }
 fs.writeFileSync(dir+'_headers','/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: credentialless\n  X-Content-Type-Options: nosniff\n');
 fs.writeFileSync(dir+'index.html',`<!doctype html>
-<meta charset="utf-8"><title>Ore Finder · 26.2</title>
-<body style="background:#170f1e;color:#fff;font:18px system-ui;text-align:center;padding-top:25vh">
-<h1>Ore Finder</h1><p>X toggles markers · Shift+8 or keypad * opens ore filters. Use only where allowed.</p>
-<progress id="bar"></progress><p id="status">Loading 26.2…</p>
+<meta charset="utf-8"><title>CarbonClient · 26.2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e7edf4;font:16px system-ui;background:radial-gradient(ellipse at top,#173532,transparent 60%),#0b1019;display:grid;place-items:center;min-height:100vh}
+main{width:min(88vw,430px)}h1{font-size:42px;letter-spacing:-2px;margin:18px 0 34px}span,b{color:#63f5c4}
+b{font:600 12px monospace;letter-spacing:2px}progress{display:block;accent-color:#63f5c4;width:100%;height:10px}p{font-size:14px;color:#a9b8ca}kbd{color:#fff;background:#243141;padding:3px 6px;border-radius:4px}
+</style>
+<body><main><b>26.2 &nbsp; / &nbsp; WEB EDITION</b>
+<h1>Carbon<span>Client</span></h1>
+<progress id="bar"></progress><p id="status">Loading client…</p>
+<p style="margin-top:45px"><kbd>*</kbd> Settings &nbsp; <kbd>X</kbd> X-ray</p>
+<p>Use only on servers that allow these features.</p></main>
 <script>
 (async()=>{
  const bar=document.querySelector('#bar'),msg=document.querySelector('#status');
