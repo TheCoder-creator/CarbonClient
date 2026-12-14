@@ -16,7 +16,7 @@ fs.writeFileSync(dir+'_headers','/*\n  Cross-Origin-Opener-Policy: same-origin\n
 fs.writeFileSync(dir+'index.html',`<!doctype html>
 <meta charset="utf-8"><title>Ancient Debris · 26.2</title>
 <body style="background:#170f1e;color:#fff;font:18px system-ui;text-align:center;padding-top:25vh">
-<h1>Ancient Debris</h1><p>Press X in a single-player Nether world to toggle markers.</p>
+<h1>Ancient Debris</h1><p>Press X in the Nether on servers that allow it or in single-player to toggle markers.</p>
 <progress id="bar"></progress><p id="status">Loading 26.2…</p>
 <script>
 (async()=>{

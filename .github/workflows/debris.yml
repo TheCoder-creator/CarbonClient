@@ -21,10 +21,43 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: gradle
+          cache-dependency-path: build-debris.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: bash build-debris.sh
+      - uses: actions/cache@v4
+        id: wasm
+        with:
+          path: compiled
+          key: wasm-v1-${{ runner.os }}-${{ hashFiles('build-debris.sh') }}
+      - if: steps.wasm.outputs.cache-hit != 'true'
+        run: bash build-debris.sh compile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-web
+          path: compiled
+          if-no-files-found: error
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-web
+          path: compiled
+      - run: |
+          bash build-debris.sh prepare
+          cd debris-26.2.*/
+          mkdir -p target_teavm_wasm_gc/build/web
+          cp ../compiled/* target_teavm_wasm_gc/build/web/
+          npm run build:single -- --skip-build --fast-package --output "$PWD/Ancient-Debris.html"
       - run: node split.mjs debris-26.2.*/Ancient-Debris.html
       - uses: actions/upload-artifact@v4
         with:

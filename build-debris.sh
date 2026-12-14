@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run with bash build-debris.sh from the checkout. Use JDK 25, Node 24,
 # npm and Git on Linux. Allow 16+ GiB RAM. Builds in a new directory.
-# In a local Nether world, tap X to show/hide pink debris markers.
+# In the Nether (including permitted multiplayer servers), tap X to show/hide pink debris markers.
 set -euo pipefail
 dest=$(mktemp -d "$PWD/debris-26.2.XXXXXXXX")
 echo "Build directory: $dest"
@@ -18,7 +18,7 @@ index 27527818..5aad3c36 100644
  
              InputConstants.Key key = InputConstants.getKey(event);
              boolean handlesGameInput = this.minecraft.gui.screen() == null;
-+            if (handlesGameInput && action == 1 && event.key() == 88 && event.modifiers() == 0 && this.minecraft.isLocalServer() && this.minecraft.level != null) {
++            if (handlesGameInput && action == 1 && event.key() == 88 && event.modifiers() == 0 && this.minecraft.level != null) {
 +               this.minecraft.gui.toggleDebris();
 +               return;
 +            }
@@ -55,14 +55,14 @@ index 00000000..71c67650
 +   }
 +
 +   void toggle(Minecraft mc) {
-+      world = world == null && mc.isLocalServer() ? mc.level : null;
++      world = world == null ? mc.level : null;
 +      hits.clear();
 +      slice = 0;
 +   }
 +
 +   void draw(Minecraft mc, GuiGraphicsExtractor g) {
 +      if (world == null) return;
-+      if (world != mc.level || !mc.isLocalServer() || mc.player == null) {
++      if (world != mc.level || mc.player == null) {
 +         world = null;
 +         hits.clear();
 +         return;
@@ -151,5 +151,13 @@ sed -i '
   s/if (withoutMusic \&\& !liteBuild) {/if (withoutMusic \&\& !liteBuild \&\& fs.existsSync(musicSource)) {/
 ' wasm-toolchain/build-single-html.js
 node --check wasm-toolchain/build-single-html.js
+if [[ ${1:-} == prepare ]]; then exit 0; fi
+if [[ ${1:-} == compile ]]; then
+  sed -i '/^const diagnosticMarker =/i process.exit(0);' wasm-toolchain/build-single-html.js
+  npm run build:single -- --fast-package
+  mkdir "$dest/../compiled"
+  cp -L target_teavm_wasm_gc/build/web/{index.html,classes.wasm-runtime.js,worker-bootstrap.js,classes.wasm,mesh-worker.wasm,server-worker.wasm,assets.epk} "$dest/../compiled/"
+  exit 0
+fi
 npm run build:single -- --fast-package --output "$dest/Ancient-Debris.html"
 echo "Open $dest/Ancient-Debris.html"
