@@ -139,5 +139,17 @@ index 988bf432..d8c103e8 100644
 PATCH
 git diff --check
 npm ci --ignore-scripts
-npm run build:single -- --output "$dest/Ancient-Debris.html"
+# The pinned source ships neither external audio archive. Keep the server,
+# remove the missing audio from the browser manifest and skip music export.
+sed -i '/{ url: "sounds\.epk/d' target_teavm_wasm_gc/src/web/index.html
+sed -i '
+  /const sounds = read("sounds.epk");/d
+  s/if (!fs.existsSync(musicSource))/if (withMusic \&\& !fs.existsSync(musicSource))/
+  /payloadTag("eag-inline-sounds", sounds)/d
+  /"sounds.epk": "eag-inline-sounds"/d
+  /console.log(.*sounds.epk:/d
+  s/if (withoutMusic \&\& !liteBuild) {/if (withoutMusic \&\& !liteBuild \&\& fs.existsSync(musicSource)) {/
+' wasm-toolchain/build-single-html.js
+node --check wasm-toolchain/build-single-html.js
+npm run build:single -- --fast-package --output "$dest/Ancient-Debris.html"
 echo "Open $dest/Ancient-Debris.html"
