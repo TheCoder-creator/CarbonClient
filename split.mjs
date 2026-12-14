@@ -14,9 +14,9 @@ for(let start=0;start<file.length;start+=size){
 }
 fs.writeFileSync(dir+'_headers','/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: credentialless\n  X-Content-Type-Options: nosniff\n');
 fs.writeFileSync(dir+'index.html',`<!doctype html>
-<meta charset="utf-8"><title>Ancient Debris · 26.2</title>
+<meta charset="utf-8"><title>Ore Finder · 26.2</title>
 <body style="background:#170f1e;color:#fff;font:18px system-ui;text-align:center;padding-top:25vh">
-<h1>Ancient Debris</h1><p>Press X in the Nether on servers that allow it or in single-player to toggle markers.</p>
+<h1>Ore Finder</h1><p>X toggles markers · Shift+8 or keypad * opens ore filters. Use only where allowed.</p>
 <progress id="bar"></progress><p id="status">Loading 26.2…</p>
 <script>
 (async()=>{

@@ -2,7 +2,7 @@ name: Build Nether client
 on:
   push:
     branches: [ancient-debris-26.2]
-    paths: [build-debris.sh, split.mjs, .github/workflows/debris.yml]
+    paths: [build-debris.sh, audio.py, split.mjs, .github/workflows/debris.yml]
 permissions:
   contents: read
 jobs:
@@ -30,9 +30,14 @@ jobs:
         id: wasm
         with:
           path: compiled
-          key: wasm-v1-${{ runner.os }}-${{ hashFiles('build-debris.sh') }}
+          key: wasm-v1-${{ runner.os }}-${{ hashFiles('build-debris.sh', 'audio.py') }}
       - if: steps.wasm.outputs.cache-hit != 'true'
-        run: bash build-debris.sh compile
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          bash build-debris.sh compile
       - uses: actions/upload-artifact@v4
         with:
           name: compiled-web
