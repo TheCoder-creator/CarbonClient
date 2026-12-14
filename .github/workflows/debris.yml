@@ -1,0 +1,29 @@
+name: Build Nether client
+on:
+  push:
+    branches: [ancient-debris-26.2]
+    paths: [build-debris.sh, split.mjs, .github/workflows/debris.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: bash build-debris.sh
+      - run: node split.mjs debris-26.2.*/Ancient-Debris.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-pages
+          path: dist
+          if-no-files-found: error
