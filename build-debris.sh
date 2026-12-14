@@ -10,11 +10,25 @@ git init -q
 git fetch --depth=1 https://github.com/kingjoeishere/Eaglercraft-26.2-u2-workspace.git f0dafd1e3c1fb39006735ffc0bc6fd879fa98de3
 git checkout -q --detach FETCH_HEAD
 git apply - <<'PATCH'
+diff --git a/game/src/main/java/net/minecraft/client/Camera.java b/game/src/main/java/net/minecraft/client/Camera.java
+index 9129e9ae..c121472d 100644
+--- a/game/src/main/java/net/minecraft/client/Camera.java
++++ b/game/src/main/java/net/minecraft/client/Camera.java
+@@ -98,7 +98,8 @@ public class Camera implements TrackedWaypoint.Camera {
+ 
+          float partialTicks = this.getCameraEntityPartialTicks(deltaTracker);
+          this.alignWithEntity(partialTicks);
+-         this.fov = this.calculateFov(partialTicks);
++         if(net.minecraft.client.gui.DebrisOverlay.camera!=null && this.minecraft.isLocalServer()) this.setPosition(net.minecraft.client.gui.DebrisOverlay.camera);
++         this.fov = this.calculateFov(partialTicks) / net.minecraft.client.gui.DebrisOverlay.zoom;
+          this.hudFov = this.calculateHudFov(partialTicks);
+          this.prepareCullFrustum(this.getViewRotationMatrix(this.cachedViewRotMatrix), this.createProjectionMatrixForCulling(), this.position);
+          float windowWidth = this.minecraft.getWindow().getWidth();
 diff --git a/game/src/main/java/net/minecraft/client/KeyboardHandler.java b/game/src/main/java/net/minecraft/client/KeyboardHandler.java
-index 27527818..95121306 100644
+index 27527818..c323dcfe 100644
 --- a/game/src/main/java/net/minecraft/client/KeyboardHandler.java
 +++ b/game/src/main/java/net/minecraft/client/KeyboardHandler.java
-@@ -504,6 +504,14 @@ public class KeyboardHandler {
+@@ -504,6 +504,11 @@ public class KeyboardHandler {
  
              InputConstants.Key key = InputConstants.getKey(event);
              boolean handlesGameInput = this.minecraft.gui.screen() == null;
@@ -22,15 +36,12 @@ index 27527818..95121306 100644
 +               this.minecraft.gui.openOreMenu();
 +               return;
 +            }
-+            if (handlesGameInput && action == 1 && event.key() == 88 && event.modifiers() == 0 && this.minecraft.level != null) {
-+               this.minecraft.gui.toggleDebris();
-+               return;
-+            }
++            if (handlesGameInput && action==1 && (event.modifiers() & 15)==0 && this.minecraft.level!=null && this.minecraft.gui.carbonKey(event.key())) return;
              boolean handlesGlobalInput = handlesGameInput
                 || this.minecraft.gui.screen() instanceof PauseScreen pauseScreen && !pauseScreen.showsPauseMenu()
                 || this.minecraft.gui.screen() instanceof GameModeSwitcherScreen;
 diff --git a/game/src/main/java/net/minecraft/client/Minecraft.java b/game/src/main/java/net/minecraft/client/Minecraft.java
-index e9129f76..b7fabc6a 100644
+index e9129f76..b58ee051 100644
 --- a/game/src/main/java/net/minecraft/client/Minecraft.java
 +++ b/game/src/main/java/net/minecraft/client/Minecraft.java
 @@ -754,7 +754,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
@@ -42,12 +53,20 @@ index e9129f76..b7fabc6a 100644
        if (checkModStatus().shouldReportAsModified()) {
           builder.append("*");
        }
+@@ -2372,6 +2372,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+             loadTracker.setServerChunkStatusView(this.singleplayerServer.createChunkLoadStatusView(chunkStatusViewRadius));
+          }
+          this.isLocalServer = true;
++         net.minecraft.client.gui.DebrisOverlay.localId=levelSourceAccess.getLevelId();
+          this.quickPlayLog
+             .setWorldData(QuickPlayLog.Type.SINGLEPLAYER, levelSourceAccess.getLevelId(), worldStem.worldDataAndGenSettings().data().getLevelName());
+       } catch (Throwable t) {
 diff --git a/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
 new file mode 100644
-index 00000000..e780a4e0
+index 00000000..a02ab253
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,515 @@
 +package net.minecraft.client.gui;
 +
 +import java.util.*;
@@ -101,13 +120,218 @@ index 00000000..e780a4e0
 +   private Vec3 anchor=Vec3.ZERO;
 +   private static final int MAX=8;
 +
++   public static Vec3 camera;
++   public static String localId="";
++   public static int zoom=1;
++   public static boolean bright;
++   private boolean armor,map,tool,totem,loaded;
++   private final List<BlockPos> marks=new ArrayList<>();
++   private String scope="",note="";
++   private int noteTicks,swapDelay,scale=3;
++   private final int[] colors=new int[625];
++   private int stripe;
++   private final String[] names={"X-ray","Zoom","Fullbright","Freecam","Minimap","Waypoint","Armor HUD","Auto tool","Auto totem","Fly","Sprint","Sneak","XYZ","Kill Aura"};
++   private final int[] keys={88,67,66,0,77,0,0,0,0,0,0,0,0,0};
++   private static final int GREEN=0xFF63F5C4;
++   private void notifyUser(String message){note=message;noteTicks=75;}
++   private static String read(String name){
++      try{
++         byte[] data=net.lax1dude.eaglercraft.v1_8.EagRuntime.getStorage(name);
++         return data==null?"":new String(data,java.nio.charset.StandardCharsets.UTF_8);
++      }catch(Exception ignored){return "";}
++   }
++   private void write(String name,String value){
++      try{net.lax1dude.eaglercraft.v1_8.EagRuntime.setStorage(name,value.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
++      catch(Exception e){notifyUser("Storage unavailable");}
++   }
++   private void save(){
++      if(!loaded)return;
++      StringBuilder b=new StringBuilder();
++      for(boolean f:new boolean[]{autoSprint,coordinates,focus,armor,map,tool,totem,bright,
++         terrain.contains(Blocks.STONE),terrain.contains(Blocks.DEEPSLATE),terrain.contains(Blocks.NETHERRACK)})
++         b.append(f?'1':'0');
++      for(Ore o:Ore.values())b.append(selected.contains(o)?'1':'0');
++      b.append(scale);
++      for(int k:keys)b.append(',').append(k);
++      write("carbon.v2",b.toString());
++   }
++   private void restore(){
++      loaded=true;
++      try{
++         String[] v=read("carbon.v2").split(",");
++         if(v.length!=keys.length+1||v[0].length()!=12+Ore.values().length)return;
++         String s=v[0];
++         autoSprint=s.charAt(0)=='1';coordinates=s.charAt(1)=='1';focus=s.charAt(2)=='1';
++         armor=s.charAt(3)=='1';map=s.charAt(4)=='1';tool=s.charAt(5)=='1';totem=s.charAt(6)=='1';bright=s.charAt(7)=='1';
++         if(s.charAt(8)=='1')terrain.add(Blocks.STONE);
++         if(s.charAt(9)=='1')terrain.add(Blocks.DEEPSLATE);
++         if(s.charAt(10)=='1')terrain.add(Blocks.NETHERRACK);
++         selected.clear();
++         for(Ore o:Ore.values())if(s.charAt(11+o.ordinal())=='1')selected.add(o);
++         scale=Math.max(2,Math.min(6,s.charAt(s.length()-1)-'0'));
++         for(int i=0;i<keys.length;i++)keys[i]=Integer.parseInt(v[i+1]);
++      }catch(Exception ignored){}
++   }
++   private void loadMarks(Minecraft mc){
++      marks.clear();Arrays.fill(colors,0);
++      String id=mc.isLocalServer()?"local:"+localId:"remote:"+(mc.getCurrentServer()==null?"":mc.getCurrentServer().ip);
++      scope="carbon.marks."+Integer.toHexString((id+"|"+mc.level.dimension().identifier()).hashCode());
++      for(String row:read(scope).split(";")){
++         String[] fields=row.split(",");
++         if(fields.length==3&&marks.size()<5)try{
++            marks.add(new BlockPos(Integer.parseInt(fields[0]),Integer.parseInt(fields[1]),Integer.parseInt(fields[2])));
++         }catch(NumberFormatException ignored){}
++      }
++   }
++   private void mark(Minecraft mc,boolean remove){
++      if(remove){if(!marks.isEmpty())marks.remove(marks.size()-1);}
++      else{
++         if(marks.size()==5){notifyUser("Five waypoints saved. Undo the last one first.");return;}
++         marks.add(mc.player.blockPosition());
++      }
++      StringBuilder b=new StringBuilder();
++      for(BlockPos p:marks)b.append(p.getX()).append(',').append(p.getY()).append(',').append(p.getZ()).append(';');
++      write(scope,b.toString());notifyUser("Waypoints: "+marks.size()+" / 5");
++   }
++   boolean key(Minecraft mc,int code){
++      if(!loaded)restore();
++      if(code<=0||mc.player==null)return false;
++      for(int i=0;i<keys.length;i++)if(keys[i]==code){activate(mc,i);save();return true;}
++      return false;
++   }
++   private void activate(Minecraft mc,int i){
++      var p=mc.player;
++      if(p==null)return;
++      switch(i){
++         case 0 -> toggle(mc);
++         case 1 -> zoom=zoom==1?scale:1;
++         case 2 -> bright=!bright;
++         case 3 -> {
++            if(!mc.isLocalServer()){notifyUser("Freecam requires single-player");return;}
++            camera=camera==null?p.getEyePosition():null;
++         }
++         case 4 -> map=!map;
++         case 5 -> mark(mc,false);
++         case 6 -> armor=!armor;
++         case 7 -> tool=!tool;
++         case 8 -> totem=!totem;
++         case 9 -> {
++            var a=p.getAbilities();
++            if(!a.mayfly||p.isSpectator()){notifyUser("Flight unavailable in this mode");return;}
++            a.flying=!a.flying;p.onUpdateAbilities();
++         }
++         case 10 -> autoSprint=!autoSprint;
++         case 11 -> {mc.options.toggleCrouch().set(!mc.options.toggleCrouch().get());mc.options.save();}
++         case 12 -> coordinates=!coordinates;
++         case 13 -> aura=!aura;
++      }
++   }
++   private void assist(Minecraft mc){
++      var p=mc.player;
++      if(noteTicks>0)noteTicks--;
++      if(p==null||mc.level==null||mc.gameMode==null||!p.isAlive()){camera=null;return;}
++      if(mc.gui.screen()!=null||mc.isPaused())return;
++      var opt=mc.options;
++      if(camera!=null){
++         if(!mc.isLocalServer()){camera=null;return;}
++         double f=(opt.keyUp.isDown()?1:0)-(opt.keyDown.isDown()?1:0);
++         double s=(opt.keyRight.isDown()?1:0)-(opt.keyLeft.isDown()?1:0);
++         double y=(opt.keyJump.isDown()?1:0)-(opt.keyShift.isDown()?1:0);
++         double a=Math.toRadians(p.getYRot());
++         Vec3 dir=new Vec3(-Math.sin(a)*f-Math.cos(a)*s,y,Math.cos(a)*f-Math.sin(a)*s);
++         camera=camera.add(dir.normalize().scale(opt.keySprint.isDown()?1.3:0.48));
++         return;
++      }
++      if(p.isSpectator()||p.isUsingItem()||p.containerMenu!=p.inventoryMenu)return;
++      var inv=p.getInventory();
++      if(swapDelay>0)swapDelay--;
++      if(totem&&swapDelay==0&&p.getOffhandItem().isEmpty()&&p.inventoryMenu.getCarried().isEmpty()){
++         for(int i=0;i<36;i++)if(inv.getItem(i).is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)){
++            mc.gameMode.handleContainerInput(p.inventoryMenu.containerId,i<9?36+i:i,40,net.minecraft.world.inventory.ContainerInput.SWAP,p);
++            swapDelay=15;break;
++         }
++      }
++      if(tool&&opt.keyAttack.isDown()&&mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
++            &&hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK&&!p.isCreative()){
++         var state=mc.level.getBlockState(hit.getBlockPos());
++         int best=inv.getSelectedSlot();
++         float score=inv.getItem(best).getDestroySpeed(state);
++         for(int i=0;i<9;i++){
++            var item=inv.getItem(i);
++            if(state.requiresCorrectToolForDrops()&&!item.isCorrectToolForDrops(state))continue;
++            float speed=item.getDestroySpeed(state);
++            if(speed>score||(state.requiresCorrectToolForDrops()&&!inv.getItem(best).isCorrectToolForDrops(state))){
++               best=i;score=speed;
++            }
++         }
++         if(inv.getSelectedSlot()!=best)inv.setSelectedSlot(best);
++      }
++   }
++   private void hud(Minecraft mc,GuiGraphicsExtractor g){
++      var p=mc.player;
++      if(noteTicks>0)g.centeredText(mc.font,note,g.guiWidth()/2,g.guiHeight()-70,GREEN);
++      if(camera!=null)g.text(mc.font,"Freecam   /   WASD + Space + Shift",6,44,GREEN);
++      if(armor){
++         int y=58;
++         for(var slot:new net.minecraft.world.entity.EquipmentSlot[]{net.minecraft.world.entity.EquipmentSlot.HEAD,
++            net.minecraft.world.entity.EquipmentSlot.CHEST,net.minecraft.world.entity.EquipmentSlot.LEGS,net.minecraft.world.entity.EquipmentSlot.FEET}){
++            var item=p.getItemBySlot(slot);
++            if(item.isEmpty()||item.getMaxDamage()==0)continue;
++            int pct=100*(item.getMaxDamage()-item.getDamageValue())/item.getMaxDamage();
++            g.text(mc.font,slot.name()+" "+pct+"%",6,y,pct<20?0xFFFF806A:GREEN);y+=11;
++         }
++      }
++      var cam=mc.gameRenderer.mainCamera();
++      for(int i=0;i<marks.size();i++){
++         Vec3 point=Vec3.atCenterOf(marks.get(i));
++         if(point.subtract(cam.position()).dot(new Vec3(cam.forwardVector()))<=0.05)continue;
++         Vec3 q=mc.gameRenderer.projectPointToScreen(point);
++         if(Math.abs(q.x)<=1&&Math.abs(q.y)<=1)g.centeredText(mc.font,"W"+(i+1)+"  "+(int)point.distanceTo(p.position())+"m",
++             (int)((1+q.x)*g.guiWidth()/2),(int)((1-q.y)*g.guiHeight()/2),0xFFFFDC6B);
++      }
++      if(!map)return;
++      int l=g.guiWidth()-60,t=15;
++      BlockPos pos=p.blockPosition();
++      for(int n=0;n<3;n++){
++         int r=stripe++%25;
++         for(int x=0;x<25;x++){
++            int bx=pos.getX()+2*(x-12),bz=pos.getZ()+2*(r-12);
++            int col=0xFF27303C;
++            if(mc.level.hasChunkAt(bx,bz)){
++               int y=mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,bx,bz)-1;
++               if(mc.level.dimensionType().hasCeiling()){
++                  y=pos.getY()+3;
++                  while(y>pos.getY()-9&&mc.level.getBlockState(new BlockPos(bx,y,bz)).isAir())y--;
++               }
++               BlockPos b=new BlockPos(bx,y,bz);
++               int rgb=mc.level.getBlockState(b).getMapColor(mc.level,b).col;
++               if(rgb!=0)col=0xFF000000|rgb;
++            }
++            colors[r*25+x]=col;
++         }
++      }
++      g.fill(l-2,t-2,l+52,t+52,0xFF10151F);
++      for(int i=0;i<625;i++){
++         int x=l+2*(i%25),y=t+2*(i/25);g.fill(x,y,x+2,y+2,colors[i]);
++      }
++      for(BlockPos b:marks){
++         int x=l+25+(b.getX()-pos.getX())/2,y=t+25+(b.getZ()-pos.getZ())/2;
++         if(x>=l&&x<l+50&&y>=t&&y<t+50)g.fill(x-1,y-1,x+2,y+2,0xFFFFDC6B);
++      }
++      g.fill(l+23,t+23,l+27,t+27,0xFF102030);
++      g.fill(l+24,t+24,l+26,t+26,GREEN);
++      g.centeredText(mc.font,"N",l+25,t-11,GREEN);
++   }
++
 +   void tick(Minecraft mc){
++      if(!loaded)restore();
 +      var p=mc.player;
 +      if(session!=mc.level){
 +         if(session!=null) clear();
-+         session=mc.level;
++         session=mc.level; if(session!=null)loadMarks(mc);
 +      }
-+      if(!aura||p==null||mc.gameMode==null||mc.level==null||mc.gui.screen()!=null
++      assist(mc);
++      if(camera!=null||!aura||p==null||mc.gameMode==null||mc.level==null||mc.gui.screen()!=null
 +            ||mc.isPaused()||!p.isAlive()||p.isSpectator()||p.isUsingItem()
 +            ||p.getAttackStrengthScale(0)<1||mc.options.keyAttack.isDown())return;
 +      net.minecraft.world.entity.LivingEntity target=null;
@@ -133,7 +357,7 @@ index 00000000..e780a4e0
 +   }
 +   void clear(){
 +      if(session!=null||world!=null){
-+         session=world=null;masked=Collections.emptySet();aura=players=false;reset();
++         camera=null;zoom=1;marks.clear();session=world=null;masked=Collections.emptySet();aura=players=false;reset();
 +      }
 +   }
 +   void toggle(Minecraft mc){
@@ -161,7 +385,7 @@ index 00000000..e780a4e0
 +      private void row(int x,int y,int w,String name,boolean enabled,int color,Runnable action){
 +         var face=this.font;
 +         addRenderableWidget(new Button(left+x,top+y,w,20,Component.literal(name),
-+            b->{action.run();if(minecraft.gui.screen()==this)rebuildWidgets();},supplier->supplier.get()){
++            b->{action.run();save();if(minecraft.gui.screen()==this)rebuildWidgets();},supplier->supplier.get()){
 +            protected void extractContents(GuiGraphicsExtractor g,int mx,int my,float dt){
 +               int x=getX(),y=getY(),end=x+getWidth();
 +               g.fill(x,y,end,y+20,isHoveredOrFocused()?0xFF314050:enabled?0xFF203838:0xFF1D2430);
@@ -185,12 +409,14 @@ index 00000000..e780a4e0
 +      protected void init(){
 +         left=width/2-155;top=height/2-99;
 +         row(10,39,90,"X-ray",false,0,()->page=0);
-+         row(10,63,90,"Terrain",false,0,()->page=1);
-+         row(10,87,90,"Combat",false,0,()->page=2);
-+         row(10,111,90,"Utility",false,0,()->page=3);
++         row(10,60,90,"Terrain",false,0,()->page=1);
++         row(10,81,90,"Combat",false,0,()->page=2);
++         row(10,102,90,"Utility",false,0,()->page=3);
++         row(10,123,90,"Visual",false,0,()->page=4);
++         row(10,144,90,"Keys",false,0,()->{binding=-1;page=5;});
 +         row(10,167,90,"Done",false,0,this::onClose);
 +         if(page==0){
-+            row(110,39,188,"X-ray    [X]",world!=null,MINT,()->toggle(minecraft));
++            row(110,39,188,"X-ray",world!=null,MINT,()->toggle(minecraft));
 +            int i=0;
 +            for(Ore o:Ore.values()){
 +               row(110+95*(i%2),62+21*(i/2),93,o==Ore.DEBRIS?"Debris":o==Ore.QUARTZ?"Quartz":o.label,
@@ -208,14 +434,45 @@ index 00000000..e780a4e0
 +         }else if(page==2){
 +            row(110,39,188,"Kill Aura",aura,MINT,()->aura=!aura);
 +            row(110,63,188,"Include players",players,0xFFFFB066,()->players=!players);
-+         }else{
-+            row(110,39,188,"Auto sprint",autoSprint,MINT,()->autoSprint=!autoSprint);
-+            row(110,63,188,"Coordinates",coordinates,MINT,()->coordinates=!coordinates);
-+            row(110,87,188,"Audio / resource packs",false,0,()->minecraft.gui.setScreen(
++         }else if(page==3){
++            mod(0,0,10,autoSprint);mod(1,0,11,minecraft.options.toggleCrouch().get());
++            mod(0,1,7,tool);mod(1,1,8,totem);
++            mod(0,2,9,minecraft.player.getAbilities().flying);
++            mod(1,2,3,camera!=null);
++            row(110,111,188,"Request seed   /   /seed",false,0,()->{
++               if(minecraft.getConnection()!=null){onClose();minecraft.getConnection().sendCommand("seed");}
++            });
++            row(110,135,188,"Audio / resource packs",false,0,()->minecraft.gui.setScreen(
 +               new net.minecraft.client.gui.screens.packs.PackSelectionScreen(minecraft.getResourcePackRepository(),
 +               packs->{minecraft.options.updateResourcePacks(packs);minecraft.gui.setScreen(this);},
 +               minecraft.getResourcePackDirectory(),Component.literal("CarbonClient / Resource packs"))));
++         }else if(page==4){
++            mod(0,0,2,bright);mod(1,0,4,map);
++            mod(0,1,6,armor);mod(1,1,12,coordinates);
++            mod(0,2,1,zoom>1);
++            row(205,87,93,"Lens  "+scale+"x",false,0,()->{scale=scale==6?2:scale+1;if(zoom>1)zoom=scale;});
++            row(110,111,188,"Save waypoint   "+marks.size()+" / 5",false,0,()->mark(minecraft,false));
++            row(110,135,188,"Undo last waypoint",false,0,()->mark(minecraft,true));
++         }else{
++            for(int n=0;n<keys.length;n++){
++               final int i=n;
++               String label=names[i]+"  "+(binding==i?"...":keys[i]==0?"-":Character.toString((char)keys[i]));
++               row(110+95*(i%2),39+(i/2)*21,93,label,false,0,()->binding=i);
++            }
 +         }
++      }
++      private int binding=-1;
++      private void mod(int c,int r,int id,boolean on){
++         row(110+95*c,39+24*r,93,names[id],on,MINT,()->activate(minecraft,id));
++      }
++      public boolean keyPressed(net.minecraft.client.input.KeyEvent event){
++         if(page!=5||binding<0)return super.keyPressed(event);
++         int k=event.key();
++         if(k==256){binding=-1;rebuildWidgets();return true;}
++         if(k==259||k==261)k=0;
++         else if(k<65||k>90){notifyUser("Choose A-Z or Backspace to clear");return true;}
++         for(int i=0;i<keys.length;i++)if(keys[i]==k)keys[i]=0;
++         keys[binding]=k;binding=-1;save();rebuildWidgets();return true;
 +      }
 +      public void extractRenderState(GuiGraphicsExtractor g,int x,int y,float dt){
 +         int l=left,t=top;
@@ -224,9 +481,9 @@ index 00000000..e780a4e0
 +         g.fill(l,t,l+310,t+2,MINT);
 +         g.fill(l,t+32,l+310,t+33,0xFF2B3646);
 +         g.text(font,"CarbonClient",l+11,t+13,MINT,false);
-+         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY"}[page],l+110,t+13,0xFFEAF2FC,false);
-+         g.text(font,"26.2",l+272,t+13,0xFF92A3BA,false);
-+         g.fill(l+6,t+39+24*page,l+8,t+59+24*page,MINT);
++         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z"}[page],l+110,t+13,0xFFEAF2FC,false);
++         g.text(font,"v2",l+282,t+13,0xFF92A3BA,false);
++         g.fill(l+6,t+39+21*page,l+8,t+59+21*page,MINT);
 +         if(page==1){
 +            g.text(font,"Active while X-ray is on.",l+111,t+144,0xFFA6BACD,false);
 +            g.text(font,"Solid blocks still stop movement.",l+111,t+158,0xFFA6BACD,false);
@@ -235,6 +492,8 @@ index 00000000..e780a4e0
 +            g.text(font,"Nearest visible enemy in reach.",l+111,t+99,0xFFA6BACD,false);
 +            g.text(font,"Use only where allowed.",l+111,t+113,0xFFA6BACD,false);
 +         }
++         if(page==3||page==4)g.text(font,page==3?"Fly requires permission.":"Waypoints save per dimension.",l+111,t+169,0xFFA6BACD,false);
++         if(noteTicks>0)g.centeredText(font,note,width/2,t+202,MINT);
 +         super.extractRenderState(g,x,y,dt);
 +      }
 +   }
@@ -288,6 +547,7 @@ index 00000000..e780a4e0
 +   }
 +   void draw(Minecraft mc,GuiGraphicsExtractor g){
 +      if(mc.player==null)return;
++      hud(mc,g);
 +      if(coordinates){
 +         BlockPos pos=mc.player.blockPosition();
 +         g.text(mc.font,"XYZ  "+pos.getX()+"  "+pos.getY()+"  "+pos.getZ(),6,19,0xFFE3EBF4);
@@ -323,21 +583,22 @@ index 00000000..e780a4e0
 +   }
 +}
 diff --git a/game/src/main/java/net/minecraft/client/gui/Gui.java b/game/src/main/java/net/minecraft/client/gui/Gui.java
-index 988bf432..9d2e57e3 100644
+index 988bf432..6b1bc58c 100644
 --- a/game/src/main/java/net/minecraft/client/gui/Gui.java
 +++ b/game/src/main/java/net/minecraft/client/gui/Gui.java
-@@ -61,6 +61,10 @@ import org.jspecify.annotations.Nullable;
+@@ -61,6 +61,11 @@ import org.jspecify.annotations.Nullable;
  import org.slf4j.Logger;
  
  public class Gui {
 +   private final DebrisOverlay debris = new DebrisOverlay();
 +
 +   public void openOreMenu() { this.setScreen(debris.menu()); }
++   public boolean carbonKey(int key){return debris.key(this.minecraft,key);}
 +   public void toggleDebris() { debris.toggle(this.minecraft); }
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Component SOCIAL_INTERACTIONS_NOT_AVAILABLE = Component.translatable("multiplayer.socialInteractions.not_available");
     public static final Component SAVING_LEVEL = Component.translatable("menu.savingLevel");
-@@ -91,6 +95,7 @@ public class Gui {
+@@ -91,6 +96,7 @@ public class Gui {
     }
  
     public void tick() {
@@ -345,7 +606,7 @@ index 988bf432..9d2e57e3 100644
        ProfilerFiller profiler = Profiler.get();
        this.chatListener.tick();
        this.hud.tick(this.minecraft.isPaused());
-@@ -147,10 +152,12 @@ public class Gui {
+@@ -147,10 +153,12 @@ public class Gui {
        int yMouse = (int)this.minecraft.mouseHandler.getScaledYPos(this.minecraft.getWindow());
        profiler.push("gui");
        this.guiRenderState.reset();
@@ -381,6 +642,18 @@ index 8fd77521..c83fed98 100644
              2, this.height - 20, ARGB.white(widgetFade));
           graphics.text(this.font, Component.translatableWithFallback("eagler.menu.rewrittenBy", "Rewritten by %s",
                    net.lax1dude.eaglercraft.v1_8.EaglercraftVersion.projectForkVendor),
+diff --git a/game/src/main/java/net/minecraft/client/player/KeyboardInput.java b/game/src/main/java/net/minecraft/client/player/KeyboardInput.java
+index e27c6afb..b271e39a 100644
+--- a/game/src/main/java/net/minecraft/client/player/KeyboardInput.java
++++ b/game/src/main/java/net/minecraft/client/player/KeyboardInput.java
+@@ -21,6 +21,7 @@ public class KeyboardInput extends ClientInput {
+ 
+    @Override
+    public void tick() {
++      if(net.minecraft.client.gui.DebrisOverlay.camera!=null){ this.keyPresses=Input.EMPTY; this.moveVector=Vec2.ZERO; return; }
+       this.keyPresses = new Input(
+          this.options.keyUp.isDown(),
+          this.options.keyDown.isDown(),
 diff --git a/game/src/main/java/net/minecraft/client/player/LocalPlayer.java b/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
 index e16c6c37..391d54ad 100644
 --- a/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
@@ -394,6 +667,18 @@ index e16c6c37..391d54ad 100644
              this.setSprinting(true);
           }
        }
+diff --git a/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java b/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
+index 083098f6..eb89463e 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
++++ b/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
+@@ -79,6 +79,7 @@ public class LightmapRenderStateExtractor {
+                renderState.nightVisionEffectIntensity = 0.0F;
+             }
+ 
++            if(net.minecraft.client.gui.DebrisOverlay.bright){renderState.nightVisionEffectIntensity=1.0F;renderState.brightness=1.0F;}
+             renderState.nightVisionColor = ARGB.vector3fFromRGB24(camera.attributeProbe().getValue(EnvironmentAttributes.NIGHT_VISION_COLOR, partialTicks));
+             renderState.bossOverlayWorldDarkening = this.renderer.bossOverlayWorldDarkening(partialTicks);
+             profiler.pop();
 diff --git a/game/src/main/java/net/minecraft/client/renderer/chunk/RenderSectionRegion.java b/game/src/main/java/net/minecraft/client/renderer/chunk/RenderSectionRegion.java
 index 9c5b0bd8..22475d4d 100644
 --- a/game/src/main/java/net/minecraft/client/renderer/chunk/RenderSectionRegion.java
@@ -412,7 +697,7 @@ index 9c5b0bd8..22475d4d 100644
 PATCH
 git diff --check
 npm ci --ignore-scripts
-sed -i "s/<title>.*<\/title>/<title>CarbonClient 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
+sed -i "s/<title>.*<\/title>/<title>CarbonClient v2 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
 # The pinned source ships neither external audio archive. Keep the server,
 # remove the missing audio from the browser manifest and skip music export.
 sed -i '/{ url: "sounds\.epk/d' target_teavm_wasm_gc/src/web/index.html
