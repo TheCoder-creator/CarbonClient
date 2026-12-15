@@ -10,6 +10,51 @@ git init -q
 git fetch --depth=1 https://github.com/kingjoeishere/Eaglercraft-26.2-u2-workspace.git f0dafd1e3c1fb39006735ffc0bc6fd879fa98de3
 git checkout -q --detach FETCH_HEAD
 git apply - <<'PATCH'
+diff --git a/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/SingleplayerServerController26.java b/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/SingleplayerServerController26.java
+index e0688cfd..5f4b7d19 100644
+--- a/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/SingleplayerServerController26.java
++++ b/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/SingleplayerServerController26.java
+@@ -74,6 +74,7 @@ public class SingleplayerServerController26 {
+ 	private static int lastSimulationDistance = -1;
+ 	private static float lastEntityScale = Float.NaN;
+ 	private static boolean lastPaused = false;
++	private static boolean lastCarbonFire;
+ 	// Keep the authoritative server at its small bootstrap distance until the client has
+ 	// actually compiled the player's center section. Expanding earlier lets distance-four
+ 	// lighting/worldgen bury the 3x3 terrain needed to close the loading screen.
+@@ -748,13 +749,18 @@ public class SingleplayerServerController26 {
+ 		 * also covers pause-on-focus-loss. Bootstrap must stay unpaused until the
+ 		 * worker is ready; a LAN host opening a menu must not freeze every guest.
+ 		 */
+-		if(render != lastRenderDistance || simulation != lastSimulationDistance
++		boolean fire = state == STATE_READY && mc.isLocalServer() && !serverPublished
++				&& net.minecraft.client.gui.DebrisOverlay.fireRequested;
++		if(fire != lastCarbonFire || render != lastRenderDistance || simulation != lastSimulationDistance
+ 				|| entityScale != lastEntityScale || paused != lastPaused) {
+ 			lastRenderDistance = render;
+ 			lastSimulationDistance = simulation;
+ 			lastEntityScale = entityScale;
+ 			lastPaused = paused;
+-			sendIPCPacket(new IPCPacket20OptionsSnapshot(render, simulation, entityScale, paused));
++			lastCarbonFire = fire;
++			IPCPacket20OptionsSnapshot snapshot = new IPCPacket20OptionsSnapshot(render, simulation, entityScale, paused);
++			snapshot.carbonFire = fire;
++			sendIPCPacket(snapshot);
+ 		}
+ 	}
+ 
+diff --git a/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/server/EaglerIntegratedServerWorker26.java b/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/server/EaglerIntegratedServerWorker26.java
+index 82e7dcd5..a7d3a36b 100644
+--- a/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/server/EaglerIntegratedServerWorker26.java
++++ b/game/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/server/EaglerIntegratedServerWorker26.java
+@@ -422,6 +422,7 @@ public class EaglerIntegratedServerWorker26 {
+ 			break;
+ 		case IPCPacket20OptionsSnapshot.ID: {
+ 			IPCPacket20OptionsSnapshot pkt = (IPCPacket20OptionsSnapshot) packet;
++			if(server != null) server.carbonFire = pkt.carbonFire && !server.isPublished();
+ 			EaglerServerState.updateFromSnapshot(pkt.renderDistance, pkt.simulationDistance,
+ 					pkt.entityDistanceScaling, pkt.pauseRequested);
+ 			break;
 diff --git a/game/src/main/java/net/minecraft/client/Camera.java b/game/src/main/java/net/minecraft/client/Camera.java
 index 9129e9ae..c121472d 100644
 --- a/game/src/main/java/net/minecraft/client/Camera.java
@@ -41,7 +86,7 @@ index 27527818..c323dcfe 100644
                 || this.minecraft.gui.screen() instanceof PauseScreen pauseScreen && !pauseScreen.showsPauseMenu()
                 || this.minecraft.gui.screen() instanceof GameModeSwitcherScreen;
 diff --git a/game/src/main/java/net/minecraft/client/Minecraft.java b/game/src/main/java/net/minecraft/client/Minecraft.java
-index e9129f76..b58ee051 100644
+index e9129f76..b7baa7e7 100644
 --- a/game/src/main/java/net/minecraft/client/Minecraft.java
 +++ b/game/src/main/java/net/minecraft/client/Minecraft.java
 @@ -754,7 +754,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
@@ -61,6 +106,14 @@ index e9129f76..b58ee051 100644
           this.quickPlayLog
              .setWorldData(QuickPlayLog.Type.SINGLEPLAYER, levelSourceAccess.getLevelId(), worldStem.worldDataAndGenSettings().data().getLevelName());
        } catch (Throwable t) {
+@@ -2619,6 +2620,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+ 
+          this.setScreenAndShow(screen);
+          this.isLocalServer = false;
++         net.minecraft.client.gui.DebrisOverlay.fireRequested = false;
+          this.updateLevelInEngines(null, stopSound);
+          if (hadWorldState && !keepResourcePacks) {
+             // Final remote/local disconnect: unlike a transient server reconfiguration,
 diff --git a/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java b/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java
 new file mode 100644
 index 00000000..7f9b6d10
@@ -297,10 +350,10 @@ index 00000000..7f9b6d10
 +}
 diff --git a/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
 new file mode 100644
-index 00000000..dad9150c
+index 00000000..987d8607
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,649 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -341,6 +394,15 @@ index 00000000..dad9150c
 +   }
 +
 +   public static boolean autoSprint;
++   // Rendering reads the same mask as the chunk mesh snapshot. World and collision data stay unchanged.
++   public static boolean lavaHidden(){return masked.contains(Blocks.LAVA);}
++   public static boolean fireRequested;
++   private static boolean privateGame(Minecraft mc){
++      if(!mc.isLocalServer())return false;
++      var server=mc.getSingleplayerServer();
++      return server!=null?!server.isPublished():
++         !net.lax1dude.eaglercraft.v1_8.sp.SingleplayerServerController26.isServerPublished();
++   }
 +   private static volatile Set<Block> masked = Collections.emptySet();
 +   public static BlockState filter(BlockState state) {
 +      return masked.contains(state.getBlock()) ? Blocks.AIR.defaultBlockState() : state;
@@ -371,8 +433,8 @@ index 00000000..dad9150c
 +   private String scope="",note="";
 +   private int noteTicks,swapDelay,scale=3;
 +   private int stripe;
-+   private final String[] names={"X-ray","Zoom","Fullbright","Freecam","Atlas","Waypoint","Armor HUD","Auto tool","Auto totem","Fly","Sprint","Sneak","XYZ","Kill Aura","Auto armor","Auto crystal","Jesus","Safe walk","Bridger","FPS","Chests","No fog","Sort bag","Banners","Death pins"};
-+   private final int[] keys={88,67,66,0,77,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
++   private final String[] names={"X-ray","Zoom","Fullbright","Freecam","Atlas","Waypoint","Armor HUD","Auto tool","Auto totem","Fly","Sprint","Sneak","XYZ","Kill Aura","Auto armor","Auto crystal","Jesus","Safe walk","Bridger","FPS","Chests","No fog","Sort bag","Banners","Death pins","Hide lava","Fire res"};
++   private final int[] keys={88,67,66,0,77,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 +   private static final int GREEN=0xFF63F5C4;
 +   private void notifyUser(String message){note=message;noteTicks=75;}
 +   private static String read(String name){
@@ -398,10 +460,12 @@ index 00000000..dad9150c
 +      StringBuilder ext=new StringBuilder();
 +      for(boolean f:new boolean[]{fps,right,tint,chests,equip,water,safe,noFog,diagonal,atlas.banners,atlas.deaths})ext.append(f?'1':'0');
 +      write("carbon.v3",ext.toString());
++      write("carbon.hideLava",terrain.contains(Blocks.LAVA)?"1":"0");
 +   }
 +   private void restore(){
 +      loaded=true;
 +      try{
++         if("1".equals(read("carbon.hideLava")))terrain.add(Blocks.LAVA);
 +         String e=read("carbon.v3");if(e.length()==11){fps=e.charAt(0)=='1';right=e.charAt(1)=='1';tint=e.charAt(2)=='1';chests=e.charAt(3)=='1';equip=e.charAt(4)=='1';water=e.charAt(5)=='1';safe=e.charAt(6)=='1';noFog=e.charAt(7)=='1';diagonal=e.charAt(8)=='1';atlas.banners=e.charAt(9)=='1';atlas.deaths=e.charAt(10)=='1';}
 +         String[] v=read("carbon.v2").split(",");
 +         if(v.length<15||v[0].length()!=12+Ore.values().length)return;
@@ -457,6 +521,16 @@ index 00000000..dad9150c
 +         case 22 -> {sorting=true;mc.gui.setScreen(null);}
 +         case 23 -> atlas.banners=!atlas.banners;
 +         case 24 -> atlas.deaths=!atlas.deaths;
++         case 25 -> {
++            if(!terrain.remove(Blocks.LAVA))terrain.add(Blocks.LAVA);
++            refresh(mc);
++            if(world==null&&terrain.contains(Blocks.LAVA))notifyUser("Enable X-ray to hide lava");
++         }
++         case 26 -> {
++            if(!privateGame(mc)){notifyUser("Fire Resistance needs a private world");return;}
++            fireRequested=!fireRequested;
++            if(mc.getSingleplayerServer()!=null)mc.getSingleplayerServer().carbonFire=fireRequested;
++         }
 +
 +         case 10 -> autoSprint=!autoSprint;
 +         case 11 -> {mc.options.toggleCrouch().set(!mc.options.toggleCrouch().get());mc.options.save();}
@@ -522,11 +596,23 @@ index 00000000..dad9150c
 +      }
 +      atlas.hud(mc,g);
 +      extraHud(mc,g);
++      // The switch requests an effect. Only display protection that the game has actually applied.
++      var effect=p.getEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE);
++      if(lavaHidden()||fireRequested||p.isInLava()){
++         boolean active=effect!=null&&!effect.endsWithin(0);
++         String status=active?"Fire Res"+(effect.isInfiniteDuration()?"":" "+((effect.getDuration()+19)/20)+"s")
++            :(p.isCreative()||p.isSpectator()?"Creative / spectator":"No Fire Res");
++         String label=(p.isInLava()?"In lava  /  ":lavaHidden()?"Lava hidden  /  ":"")+status;
++         int x=g.guiWidth()/2,y=g.guiHeight()-87,w=mc.font.width(label)/2+6;
++         g.fill(x-w,y-3,x+w,y+11,0xda10151f);
++         g.centeredText(mc.font,label,x,y,active?GREEN:0xffffa360);
++      }
 +   }
 +
 +   void tick(Minecraft mc){
 +      if(!loaded)restore();
 +      var p=mc.player;
++      if(fireRequested&&!privateGame(mc))fireRequested=false;
 +      if(session!=mc.level){
 +         if(session!=null) clear();
 +         session=mc.level; if(session!=null)loadMarks(mc);
@@ -630,14 +716,16 @@ index 00000000..dad9150c
 +            row(205,167,93,"Terrain",false,0,()->page=1);
 +         }else if(page==1){
 +            rock(39,"Hide netherrack",Blocks.NETHERRACK);
-+            rock(63,"Hide stone",Blocks.STONE);
-+            rock(87,"Hide deepslate",Blocks.DEEPSLATE);
-+            row(110,111,188,"Hide other ores",focus,MINT,()->{focus=!focus;refresh(minecraft);});
++            rock(61,"Hide stone",Blocks.STONE);
++            rock(83,"Hide deepslate",Blocks.DEEPSLATE);
++            row(110,105,188,"Hide other ores",focus,MINT,()->{focus=!focus;refresh(minecraft);});
++            row(110,127,188,"Hide lava with X-ray",terrain.contains(Blocks.LAVA),MINT,()->activate(minecraft,25));
++            row(110,149,188,privateGame(minecraft)?"Fire Resistance":"Fire Res (solo only)",fireRequested,0xFFFFB066,()->activate(minecraft,26));
 +         }else if(page==2){
 +            row(110,39,188,"Kill Aura",aura,MINT,()->aura=!aura);
 +            row(110,63,188,"Include players",players,0xFFFFB066,()->players=!players);
 +            mod(0,4,14,equip);mod(1,4,15,crystal);
-+            
++
 +         }else if(page==3){
 +            mod(0,0,10,autoSprint);mod(1,0,11,minecraft.options.toggleCrouch().get());
 +            mod(0,1,7,tool);mod(1,1,8,totem);
@@ -696,11 +784,10 @@ index 00000000..dad9150c
 +         g.fill(l,t+32,l+310,t+33,0xFF2B3646);
 +         g.text(font,"CarbonClient",l+11,t+13,MINT,false);
 +         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z","HUD"}[page],l+110,t+13,0xFFEAF2FC,false);
-+         g.text(font,"v3",l+282,t+13,0xFF92A3BA,false);
++         g.text(font,"v3.1",l+276,t+13,0xFF92A3BA,false);
 +         g.fill(l+6,t+39+21*page,l+8,t+59+21*page,MINT);
 +         if(page==1){
-+            g.text(font,"Active while X-ray is on.",l+111,t+144,0xFFA6BACD,false);
-+            g.text(font,"Solid blocks still stop movement.",l+111,t+158,0xFFA6BACD,false);
++            g.text(font,"Hidden lava still burns.",l+111,t+177,0xFFFFB066,false);
 +         }
 +         if(page==2){
 +            g.text(font,"Nearest visible enemy in reach.",l+111,t+99,0xFFA6BACD,false);
@@ -1032,11 +1119,25 @@ index 083098f6..eb89463e 100644
              renderState.nightVisionColor = ARGB.vector3fFromRGB24(camera.attributeProbe().getValue(EnvironmentAttributes.NIGHT_VISION_COLOR, partialTicks));
              renderState.bossOverlayWorldDarkening = this.renderer.bossOverlayWorldDarkening(partialTicks);
              profiler.pop();
+diff --git a/game/src/main/java/net/minecraft/client/renderer/ScreenEffectRenderer.java b/game/src/main/java/net/minecraft/client/renderer/ScreenEffectRenderer.java
+index cb33ca1e..e715b20e 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/ScreenEffectRenderer.java
++++ b/game/src/main/java/net/minecraft/client/renderer/ScreenEffectRenderer.java
+@@ -70,7 +70,8 @@ public class ScreenEffectRenderer {
+                submitWater(this.minecraft, poseStack, submitNodeCollector);
+             }
+ 
+-            if (this.minecraft.player.isOnFire()) {
++            if (this.minecraft.player.isOnFire() && !(net.minecraft.client.gui.DebrisOverlay.lavaHidden()
++                  && player.isInLava() && player.hasEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE))) {
+                TextureAtlasSprite fireSprite = this.sprites.get(ModelBakery.FIRE_1);
+                submitFire(poseStack, submitNodeCollector, fireSprite);
+             }
 diff --git a/game/src/main/java/net/minecraft/client/renderer/chunk/RenderSectionRegion.java b/game/src/main/java/net/minecraft/client/renderer/chunk/RenderSectionRegion.java
-index 9c5b0bd8..22475d4d 100644
+index 9c5b0bd8..95f6f889 100644
 --- a/game/src/main/java/net/minecraft/client/renderer/chunk/RenderSectionRegion.java
 +++ b/game/src/main/java/net/minecraft/client/renderer/chunk/RenderSectionRegion.java
-@@ -39,8 +39,9 @@ public class RenderSectionRegion implements BlockAndTintGetter {
+@@ -39,15 +39,14 @@ public class RenderSectionRegion implements BlockAndTintGetter {
     }
  
     public BlockState getBlockState(final int x, final int y, final int z) {
@@ -1047,8 +1148,16 @@ index 9c5b0bd8..22475d4d 100644
     }
  
     @Override
+    public FluidState getFluidState(final BlockPos pos) {
+-      return this.getSection(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ()))
+-         .getBlockState(pos)
+-         .getFluidState();
++      return this.getBlockState(pos).getFluidState();
+    }
+ 
+    @Override
 diff --git a/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java b/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
-index e3da12bc..d19be8f4 100644
+index e3da12bc..cb6719d8 100644
 --- a/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
 +++ b/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
 @@ -86,7 +86,7 @@ public class FogRenderer implements AutoCloseable {
@@ -1060,10 +1169,90 @@ index e3da12bc..d19be8f4 100644
           return this.emptyBuffer.slice(0L, FOG_UBO_SIZE);
        }
  
+@@ -211,6 +211,7 @@ public class FogRenderer implements AutoCloseable {
+ 
+    private FogType getFogType(final Camera camera) {
+       FogType blockFogType = camera.getFluidInCamera();
++      if (blockFogType == FogType.LAVA && net.minecraft.client.gui.DebrisOverlay.lavaHidden()) return FogType.ATMOSPHERIC;
+       return blockFogType == FogType.NONE ? FogType.ATMOSPHERIC : blockFogType;
+    }
+ 
+diff --git a/game/src/main/java/net/minecraft/client/server/IntegratedServer.java b/game/src/main/java/net/minecraft/client/server/IntegratedServer.java
+index 86ed2c09..163f1fed 100644
+--- a/game/src/main/java/net/minecraft/client/server/IntegratedServer.java
++++ b/game/src/main/java/net/minecraft/client/server/IntegratedServer.java
+@@ -161,6 +161,22 @@ public class IntegratedServer extends MinecraftServer {
+       }
+    }
+ 
++   public volatile boolean carbonFire;
++
++   // Only the private world's owner. Leave longer and infinite effects alone.
++   // Short refreshes give the player time to leave lava when the toggle is switched off.
++   private void refreshFireResistance() {
++      if (!this.carbonFire || this.isPublished()) return;
++      for (var player : this.getPlayerList().getPlayers()) {
++         if (!player.isAlive() || !this.isSingleplayerOwner(player.nameAndId())) continue;
++         var fire = net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE;
++         var current = player.getEffect(fire);
++         if (current == null || current.endsWithin(200) && current.getAmplifier() == 0) {
++            player.addEffect(new net.minecraft.world.effect.MobEffectInstance(fire, 300, 0, false, false, true));
++         }
++      }
++   }
++
+    @Override
+    protected void tickServer(final BooleanSupplier haveTime) {
+       boolean wasPaused = this.paused;
+@@ -187,6 +203,7 @@ public class IntegratedServer extends MinecraftServer {
+             this.forceGameTimeSynchronization();
+          }
+ 
++         this.refreshFireResistance();
+          super.tickServer(haveTime);
+ 	         if (!net.lax1dude.eaglercraft.v1_8.minecraft.EaglerHosted.isActive()) {
+ 	            this.updateDistanceSettings();
+diff --git a/platform/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/ipc/IPCPacket20OptionsSnapshot.java b/platform/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/ipc/IPCPacket20OptionsSnapshot.java
+index 13b18e56..9790b741 100644
+--- a/platform/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/ipc/IPCPacket20OptionsSnapshot.java
++++ b/platform/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/ipc/IPCPacket20OptionsSnapshot.java
+@@ -20,6 +20,7 @@ public class IPCPacket20OptionsSnapshot implements IPCPacketBase {
+ 	public int simulationDistance;
+ 	public float entityDistanceScaling;
+ 	public boolean pauseRequested;
++	public boolean carbonFire;
+ 
+ 	public IPCPacket20OptionsSnapshot() {
+ 	}
+@@ -38,6 +39,7 @@ public class IPCPacket20OptionsSnapshot implements IPCPacketBase {
+ 		simulationDistance = bin.readInt();
+ 		entityDistanceScaling = bin.readFloat();
+ 		pauseRequested = bin.readBoolean();
++		carbonFire = bin.readBoolean();
+ 	}
+ 
+ 	@Override
+@@ -46,6 +48,7 @@ public class IPCPacket20OptionsSnapshot implements IPCPacketBase {
+ 		bin.writeInt(simulationDistance);
+ 		bin.writeFloat(entityDistanceScaling);
+ 		bin.writeBoolean(pauseRequested);
++		bin.writeBoolean(carbonFire);
+ 	}
+ 
+ 	@Override
+@@ -55,7 +58,7 @@ public class IPCPacket20OptionsSnapshot implements IPCPacketBase {
+ 
+ 	@Override
+ 	public int size() {
+-		return 13;
++		return 14;
+ 	}
+ 
+ }
 PATCH
 git diff --check
 npm ci --ignore-scripts
-sed -i "s/<title>.*<\/title>/<title>CarbonClient v3 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
+sed -i "s/<title>.*<\/title>/<title>CarbonClient v3.1 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
 # The pinned source ships neither external audio archive. Keep the server,
 # remove the missing audio from the browser manifest and skip music export.
 sed -i '/{ url: "sounds\.epk/d' target_teavm_wasm_gc/src/web/index.html
