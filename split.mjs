@@ -14,16 +14,16 @@ for(let start=0;start<file.length;start+=size){
 }
 fs.writeFileSync(dir+'_headers','/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: credentialless\n  X-Content-Type-Options: nosniff\n');
 fs.writeFileSync(dir+'index.html',`<!doctype html>
-<meta charset="utf-8"><title>CarbonClient v2 · 26.2</title>
+<meta charset="utf-8"><title>CarbonClient v3 · 26.2</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#e7edf4;font:16px system-ui;background:radial-gradient(ellipse at top,#173532,transparent 60%),#0b1019;display:grid;place-items:center;min-height:100vh}
 main{width:min(88vw,430px)}h1{font-size:42px;letter-spacing:-2px;margin:18px 0 34px}span,b{color:#63f5c4}
 b{font:600 12px monospace;letter-spacing:2px}progress{display:block;accent-color:#63f5c4;width:100%;height:10px}p{font-size:14px;color:#a9b8ca}kbd{color:#fff;background:#243141;padding:3px 6px;border-radius:4px}
 </style>
-<body><main><b>V2 &nbsp; / &nbsp; 26.2 &nbsp; / &nbsp; WEB EDITION</b>
+<body><main><b>V3 &nbsp; / &nbsp; 26.2 &nbsp; / &nbsp; WEB EDITION</b>
 <h1>Carbon<span>Client</span></h1>
 <progress id="bar"></progress><p id="status">Loading client…</p>
-<p style="margin-top:45px"><kbd>*</kbd> Settings &nbsp; <kbd>X</kbd> X-ray &nbsp; <kbd>C</kbd> Zoom</p>
+<p style="margin-top:45px"><kbd>*</kbd> Settings &nbsp; <kbd>X</kbd> X-ray &nbsp; <kbd>M</kbd> Atlas</p>
 <p>Use only on servers that allow these features.</p></main>
 <script>
 (async()=>{

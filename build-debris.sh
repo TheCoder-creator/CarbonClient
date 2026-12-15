@@ -61,13 +61,253 @@ index e9129f76..b58ee051 100644
           this.quickPlayLog
              .setWorldData(QuickPlayLog.Type.SINGLEPLAYER, levelSourceAccess.getLevelId(), worldStem.worldDataAndGenSettings().data().getLevelName());
        } catch (Throwable t) {
+diff --git a/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java b/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java
+new file mode 100644
+index 00000000..7f9b6d10
+--- /dev/null
++++ b/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java
+@@ -0,0 +1,228 @@
++package net.minecraft.client.gui;
++
++import java.util.*;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.gui.components.Button;
++import net.minecraft.client.gui.components.EditBox;
++import net.minecraft.client.gui.screens.Screen;
++import net.minecraft.client.input.KeyEvent;
++import net.minecraft.client.input.MouseButtonEvent;
++import net.minecraft.core.BlockPos;
++import net.minecraft.network.chat.Component;
++import net.minecraft.world.level.material.MapColor;
++import net.minecraft.world.level.levelgen.Heightmap;
++import net.minecraft.world.phys.Vec3;
++import net.lax1dude.eaglercraft.v1_8.EagRuntime;
++
++final class CarbonAtlas {
++   private static final int MINT=0xff63f5c4, GOLD=0xffffd06b;
++   private record Pin(BlockPos pos,String name,boolean death){}
++   private final List<Pin> pins=new ArrayList<>();
++   private final Map<Long,byte[]> tiles=new HashMap<>();
++   private final Set<Long> dirty=new HashSet<>();
++   private String scope="";
++   private int row,clock;
++   private boolean died,storageError;
++   boolean banners=true,deaths=true;
++   int count(){return pins.size();}
++   private static long id(int x,int z){return ((long)x<<32) ^ (z&0xffffffffL);}
++   private String tileKey(long key){return scope+".t."+Long.toHexString(key);}
++   private byte[] load(String key){
++      try{return EagRuntime.getStorage(key);}catch(Exception e){storageError=true;return null;}
++   }
++   private void store(String name,byte[] value){
++      try{
++         EagRuntime.setStorage(name,value);
++         if(!Arrays.equals(load(name),value))storageError=true;
++      }catch(Exception e){storageError=true;}
++   }
++   void flush(){
++      for(long k:dirty)store(tileKey(k),tiles.get(k));
++      dirty.clear();
++   }
++   void openWorld(String name){
++      flush();scope=name;tiles.clear();pins.clear();died=storageError=false;
++      byte[] raw=load(scope);
++      if(raw==null)return;
++      for(String line:new String(raw,java.nio.charset.StandardCharsets.UTF_8).split(";")){
++         String[] a=line.split(",",5);
++         if(a.length<3)continue;
++         try{
++            BlockPos b=new BlockPos(Integer.parseInt(a[0]),Integer.parseInt(a[1]),Integer.parseInt(a[2]));
++            pins.add(new Pin(b,a.length==5?a[4]:"Waypoint "+(pins.size()+1),a.length>=4&&a[3].equals("1")));
++         }catch(NumberFormatException ignored){}
++      }
++   }
++   private void save(){
++      StringBuilder b=new StringBuilder();
++      for(Pin pin:pins)b.append(pin.pos.getX()).append(',').append(pin.pos.getY()).append(',').append(pin.pos.getZ())
++         .append(',').append(pin.death?1:0).append(',').append(pin.name.replace(';',' ')).append(';');
++      store(scope,b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
++   }
++   private byte[] tile(int x,int z){
++      long k=id(x>>4,z>>4);
++      byte[] data=tiles.get(k);
++      if(data==null){
++         data=load(tileKey(k));
++         if(data==null||data.length!=256)data=new byte[256];
++         tiles.put(k,data);
++      }
++      return data;
++   }
++   void tick(Minecraft mc){
++      var p=mc.player;var w=mc.level;
++      if(p==null||w==null||scope.isEmpty())return;
++      if(p.isDeadOrDying()){
++         if(!died&&deaths){pins.add(new Pin(p.blockPosition(),"Death "+(pins.size()+1),true));save();}
++         died=true;return;
++      }
++      died=false;
++      if(mc.isPaused())return;
++      var pos=p.blockPosition();
++      // Record a circular footprint at the player's feet, never the detached camera.
++      for(int n=0;n<3;n++){
++         int dz=row++%33-16,z=pos.getZ()+dz;
++         for(int dx=-16;dx<=16;dx++){
++            int x=pos.getX()+dx;
++            if(dx*dx+dz*dz>256||!w.hasChunkAt(x,z))continue;
++            int y=w.getHeight(Heightmap.Types.WORLD_SURFACE,x,z)-1;
++            if(w.dimensionType().hasCeiling()){
++               y=pos.getY()+2;
++               while(y>pos.getY()-24&&w.getBlockState(new BlockPos(x,y,z)).isAir())y--;
++            }
++            BlockPos at=new BlockPos(x,y,z);
++            var state=w.getBlockState(at);
++            var color=state.getMapColor(w,at);
++            if(color.id==0)continue;
++            int shade=((x*7349^z*821^y*137)&7)<3?2:1;
++            if(!w.dimensionType().hasCeiling()&&w.hasChunkAt(x,z-1)){
++               int prev=w.getHeight(Heightmap.Types.WORLD_SURFACE,x,z-1)-1;
++               if(y!=prev)shade=y>prev?2:0;
++            }
++            byte value=(byte)((color.id<<2)|shade);
++            byte[] data=tile(x,z);int index=(z&15)*16+(x&15);
++            if(data[index]!=value){data[index]=value;dirty.add(id(x>>4,z>>4));}
++         }
++      }
++      if(++clock%60==0)flush();
++   }
++   void hud(Minecraft mc,GuiGraphicsExtractor g){
++      if(storageError)g.text(mc.font,"Map storage full or unavailable",6,g.guiHeight()-58,0xffff806a);
++      if(!banners||mc.gui.screen()!=null)return;
++      var cam=mc.gameRenderer.mainCamera();
++      Set<Integer> occupied=new HashSet<>();
++      for(int i=pins.size()-1;i>=0;i--){
++         Pin pin=pins.get(i);Vec3 point=Vec3.atCenterOf(pin.pos);
++         double distance=point.distanceTo(mc.player.position());
++         boolean near=distance<3;
++         Vec3 delta=point.subtract(cam.position());
++         double yaw=Math.atan2(-delta.x,delta.z)-Math.toRadians(cam.yRot());
++         int x=(int)(g.guiWidth()*(.5+Math.atan2(Math.sin(yaw),Math.cos(yaw))/Math.PI));
++         String label=pin.name+"  "+(int)distance+"m";
++         int width=mc.font.width(label)/2+6;
++         x=Math.max(width+2,Math.min(g.guiWidth()-width-2,near?g.guiWidth()/2:x));
++         int y=near?55:7;
++         while(y<85&&!occupied.add(y))y+=15;
++         if(y>=85)break;
++         int c=pin.death?0xffff8585:GOLD;
++         g.fill(x-width,y,x+width,y+13,0xd5101722);
++         g.fill(x-width,y,x+width,y+1,c);
++         g.centeredText(mc.font,label,x,y+3,c);
++      }
++   }
++   void show(Minecraft mc){flush();mc.gui.setScreen(new AtlasScreen(mc.player.blockPosition()));}
++   void create(Minecraft mc){mc.gui.setScreen(new Editor(null,null,mc.player.blockPosition()));}
++   private final class Editor extends Screen{
++      final Screen parent;final Pin existing;final BlockPos point;EditBox field;
++      Editor(Screen parent,Pin pin,BlockPos point){super(Component.literal("Waypoint"));this.parent=parent;existing=pin;this.point=point;}
++      public void onClose(){minecraft.gui.setScreen(parent);}
++      protected void init(){
++         int x=width/2-110,y=height/2;
++         field=addRenderableWidget(new EditBox(font,x,y-18,220,20,Component.literal("Name")));
++         field.setMaxLength(32);field.setValue(existing==null?"":existing.name);setInitialFocus(field);
++         addRenderableWidget(Button.builder(Component.literal("Save"),b->commit()).bounds(x,y+9,108,20).build());
++         addRenderableWidget(Button.builder(Component.literal("Cancel"),b->onClose()).bounds(x+112,y+9,108,20).build());
++         if(existing!=null)addRenderableWidget(Button.builder(Component.literal("Delete waypoint"),b->{pins.remove(existing);save();onClose();}).bounds(x,y+34,220,20).build());
++      }
++      private void commit(){
++         String name=field.getValue().trim().replace(';',' ');
++         if(name.isEmpty())name="Waypoint "+(pins.size()+1);
++         Pin pin=new Pin(point,name,existing!=null&&existing.death);
++         if(existing==null)pins.add(pin);else pins.set(pins.indexOf(existing),pin);
++         save();onClose();
++      }
++      public boolean keyPressed(KeyEvent e){if(e.key()==257){commit();return true;}return super.keyPressed(e);}
++      public void extractRenderState(GuiGraphicsExtractor g,int x,int y,float t){
++         g.fill(width/2-120,height/2-62,width/2+120,height/2+63,0xf5111722);
++         g.centeredText(font,"WAYPOINT   /   "+point.getX()+"  "+point.getY()+"  "+point.getZ(),width/2,height/2-42,MINT);
++         super.extractRenderState(g,x,y,t);
++      }
++   }
++   private final class AtlasScreen extends Screen{
++      double cx,cz;int scale=4;
++      AtlasScreen(BlockPos center){super(Component.literal("CarbonClient Atlas"));center(center);}
++      private void center(BlockPos p){cx=p.getX();cz=p.getZ();}
++      private void zoom(int by){scale=Math.max(1,Math.min(12,scale+by));}
++      private int sx(int x){return width/2+(int)Math.round((x-cx)*scale);}
++      private int sz(int z){return height/2+(int)Math.round((z-cz)*scale);}
++      protected void init(){
++         addRenderableWidget(Button.builder(Component.literal("+ Pin"),b->minecraft.gui.setScreen(new Editor(this,null,minecraft.player.blockPosition()))).bounds(4,height-24,56,20).build());
++         addRenderableWidget(Button.builder(Component.literal("Center"),b->center(minecraft.player.blockPosition())).bounds(62,height-24,55,20).build());
++         addRenderableWidget(Button.builder(Component.literal("-"),b->zoom(-1)).bounds(119,height-24,24,20).build());
++         addRenderableWidget(Button.builder(Component.literal("+"),b->zoom(1)).bounds(145,height-24,24,20).build());
++         addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(width-60,height-24,56,20).build());
++      }
++      public boolean keyPressed(KeyEvent e){if(e.key()==77){onClose();return true;}return super.keyPressed(e);}
++      public boolean mouseScrolled(double x,double y,double dx,double dy){zoom(dy>0?1:-1);return true;}
++      public boolean mouseDragged(MouseButtonEvent e,double x,double y){cx-=x/scale;cz-=y/scale;return true;}
++      public boolean mouseClicked(MouseButtonEvent e,boolean dbl){
++         if(super.mouseClicked(e,dbl))return true;
++         if(e.y()<24||e.y()>height-27)return false;
++         for(int i=pins.size()-1;i>=0;i--){
++            Pin p=pins.get(i);
++            if(Math.abs(e.x()-sx(p.pos.getX()))<7&&Math.abs(e.y()-sz(p.pos.getZ()))<8){
++               minecraft.gui.setScreen(new Editor(this,p,p.pos));return true;
++            }
++         }
++         return true;
++      }
++      public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float dt){
++         g.fill(0,0,width,height,0xff0e151e);
++         int x0=(int)cx-width/(2*scale)-2,z0=(int)cz-height/(2*scale)-2;
++         for(int tz=z0>>4;tz<=((z0+height/scale+5)>>4);tz++)
++         for(int tx=x0>>4;tx<=((x0+width/scale+5)>>4);tx++){
++            int bx=tx*16,bz=tz*16;
++            byte[] data=tile(bx,bz);
++            for(int i=0;i<256;i++){
++               if(data[i]==0)continue;
++               int x=sx(bx+(i&15))-scale/2,y=sz(bz+(i>>4))-scale/2;
++               if(x>=width||y>=height||x+scale<0||y+scale<0)continue;
++               int c=MapColor.getColorFromPackedId(data[i]);
++               g.fill(x,y,x+scale,y+scale,c);
++               if(scale>=5){
++                  int d=1+((bx+i*17^bz*13)&3)%(scale-2);
++                  g.fill(x+d,y+1,x+d+1,y+3,0x30000000);
++                  g.fill(x+1,y+scale-2,x+3,y+scale-1,0x30ffffff);
++               }
++            }
++         }
++         var me=minecraft.player.blockPosition();
++         int px=sx(me.getX()),py=sz(me.getZ());
++         g.fill(px-4,py-4,px+5,py+5,0xff091321);g.fill(px-2,py-2,px+3,py+3,MINT);
++         for(Pin p:pins){
++            int x=sx(p.pos.getX()),y=sz(p.pos.getZ());
++            if(x<0||x>width||y<0||y>height)continue;
++            int c=p.death?0xffff8484:GOLD;
++            g.fill(x,y-8,x+1,y+2,0xffffffff);g.fill(x+1,y-8,x+7,y-3,c);
++            g.centeredText(font,p.name,x,y-19,c);
++         }
++         g.fill(0,0,width,24,0xff101722);g.fill(0,height-28,width,height,0xff101722);
++         g.text(font,"CARBON  /  ATLAS",8,8,MINT,false);
++         g.centeredText(font,"N   ^",width/2,8,0xffffffff);
++         String info="X "+(int)cx+"   Z "+(int)cz;
++         g.text(font,info,width-font.width(info)-8,8,0xffcbd5db,false);
++         if(width>410)g.text(font,"Drag to pan / Click pin to edit",179,height-18,0xffcbd5db,false);
++         super.extractRenderState(g,mx,my,dt);
++      }
++   }
++}
 diff --git a/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
 new file mode 100644
-index 00000000..a02ab253
+index 00000000..dad9150c
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,615 @@
 +package net.minecraft.client.gui;
++import net.minecraft.world.item.*;
++import net.minecraft.world.entity.EquipmentSlot;
++import net.minecraft.core.Direction;
++import net.minecraft.world.level.block.entity.*;
++import net.minecraft.world.InteractionHand;
++import net.minecraft.world.phys.BlockHitResult;
 +
 +import java.util.*;
 +import net.minecraft.client.Minecraft;
@@ -125,13 +365,14 @@ index 00000000..a02ab253
 +   public static int zoom=1;
 +   public static boolean bright;
 +   private boolean armor,map,tool,totem,loaded;
-+   private final List<BlockPos> marks=new ArrayList<>();
++   final CarbonAtlas atlas=new CarbonAtlas();
++   public static boolean flight,water,safe,bridge,noFog;
++   boolean fps,right=true,tint=true,chests,equip,crystal,sorting,diagonal=true;
 +   private String scope="",note="";
 +   private int noteTicks,swapDelay,scale=3;
-+   private final int[] colors=new int[625];
 +   private int stripe;
-+   private final String[] names={"X-ray","Zoom","Fullbright","Freecam","Minimap","Waypoint","Armor HUD","Auto tool","Auto totem","Fly","Sprint","Sneak","XYZ","Kill Aura"};
-+   private final int[] keys={88,67,66,0,77,0,0,0,0,0,0,0,0,0};
++   private final String[] names={"X-ray","Zoom","Fullbright","Freecam","Atlas","Waypoint","Armor HUD","Auto tool","Auto totem","Fly","Sprint","Sneak","XYZ","Kill Aura","Auto armor","Auto crystal","Jesus","Safe walk","Bridger","FPS","Chests","No fog","Sort bag","Banners","Death pins"};
++   private final int[] keys={88,67,66,0,77,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 +   private static final int GREEN=0xFF63F5C4;
 +   private void notifyUser(String message){note=message;noteTicks=75;}
 +   private static String read(String name){
@@ -154,12 +395,16 @@ index 00000000..a02ab253
 +      b.append(scale);
 +      for(int k:keys)b.append(',').append(k);
 +      write("carbon.v2",b.toString());
++      StringBuilder ext=new StringBuilder();
++      for(boolean f:new boolean[]{fps,right,tint,chests,equip,water,safe,noFog,diagonal,atlas.banners,atlas.deaths})ext.append(f?'1':'0');
++      write("carbon.v3",ext.toString());
 +   }
 +   private void restore(){
 +      loaded=true;
 +      try{
++         String e=read("carbon.v3");if(e.length()==11){fps=e.charAt(0)=='1';right=e.charAt(1)=='1';tint=e.charAt(2)=='1';chests=e.charAt(3)=='1';equip=e.charAt(4)=='1';water=e.charAt(5)=='1';safe=e.charAt(6)=='1';noFog=e.charAt(7)=='1';diagonal=e.charAt(8)=='1';atlas.banners=e.charAt(9)=='1';atlas.deaths=e.charAt(10)=='1';}
 +         String[] v=read("carbon.v2").split(",");
-+         if(v.length!=keys.length+1||v[0].length()!=12+Ore.values().length)return;
++         if(v.length<15||v[0].length()!=12+Ore.values().length)return;
 +         String s=v[0];
 +         autoSprint=s.charAt(0)=='1';coordinates=s.charAt(1)=='1';focus=s.charAt(2)=='1';
 +         armor=s.charAt(3)=='1';map=s.charAt(4)=='1';tool=s.charAt(5)=='1';totem=s.charAt(6)=='1';bright=s.charAt(7)=='1';
@@ -169,29 +414,14 @@ index 00000000..a02ab253
 +         selected.clear();
 +         for(Ore o:Ore.values())if(s.charAt(11+o.ordinal())=='1')selected.add(o);
 +         scale=Math.max(2,Math.min(6,s.charAt(s.length()-1)-'0'));
-+         for(int i=0;i<keys.length;i++)keys[i]=Integer.parseInt(v[i+1]);
++         for(int i=0;i<keys.length&&i+1<v.length;i++)keys[i]=Integer.parseInt(v[i+1]);
 +      }catch(Exception ignored){}
 +   }
 +   private void loadMarks(Minecraft mc){
-+      marks.clear();Arrays.fill(colors,0);
 +      String id=mc.isLocalServer()?"local:"+localId:"remote:"+(mc.getCurrentServer()==null?"":mc.getCurrentServer().ip);
 +      scope="carbon.marks."+Integer.toHexString((id+"|"+mc.level.dimension().identifier()).hashCode());
-+      for(String row:read(scope).split(";")){
-+         String[] fields=row.split(",");
-+         if(fields.length==3&&marks.size()<5)try{
-+            marks.add(new BlockPos(Integer.parseInt(fields[0]),Integer.parseInt(fields[1]),Integer.parseInt(fields[2])));
-+         }catch(NumberFormatException ignored){}
-+      }
-+   }
-+   private void mark(Minecraft mc,boolean remove){
-+      if(remove){if(!marks.isEmpty())marks.remove(marks.size()-1);}
-+      else{
-+         if(marks.size()==5){notifyUser("Five waypoints saved. Undo the last one first.");return;}
-+         marks.add(mc.player.blockPosition());
-+      }
-+      StringBuilder b=new StringBuilder();
-+      for(BlockPos p:marks)b.append(p.getX()).append(',').append(p.getY()).append(',').append(p.getZ()).append(';');
-+      write(scope,b.toString());notifyUser("Waypoints: "+marks.size()+" / 5");
++      atlas.openWorld(scope);
++
 +   }
 +   boolean key(Minecraft mc,int code){
 +      if(!loaded)restore();
@@ -210,16 +440,24 @@ index 00000000..a02ab253
 +            if(!mc.isLocalServer()){notifyUser("Freecam requires single-player");return;}
 +            camera=camera==null?p.getEyePosition():null;
 +         }
-+         case 4 -> map=!map;
-+         case 5 -> mark(mc,false);
++         case 4 -> atlas.show(mc);
++         case 5 -> atlas.create(mc);
 +         case 6 -> armor=!armor;
 +         case 7 -> tool=!tool;
 +         case 8 -> totem=!totem;
-+         case 9 -> {
-+            var a=p.getAbilities();
-+            if(!a.mayfly||p.isSpectator()){notifyUser("Flight unavailable in this mode");return;}
-+            a.flying=!a.flying;p.onUpdateAbilities();
-+         }
++         case 9 -> flight=!flight;
++         case 14 -> equip=!equip;
++         case 15 -> crystal=!crystal;
++         case 16 -> water=!water;
++         case 17 -> safe=!safe;
++         case 18 -> bridge=!bridge;
++         case 19 -> fps=!fps;
++         case 20 -> chests=!chests;
++         case 21 -> noFog=!noFog;
++         case 22 -> {sorting=true;mc.gui.setScreen(null);}
++         case 23 -> atlas.banners=!atlas.banners;
++         case 24 -> atlas.deaths=!atlas.deaths;
++
 +         case 10 -> autoSprint=!autoSprint;
 +         case 11 -> {mc.options.toggleCrouch().set(!mc.options.toggleCrouch().get());mc.options.save();}
 +         case 12 -> coordinates=!coordinates;
@@ -251,6 +489,7 @@ index 00000000..a02ab253
 +            swapDelay=15;break;
 +         }
 +      }
++      extra(mc);
 +      if(tool&&opt.keyAttack.isDown()&&mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
 +            &&hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK&&!p.isCreative()){
 +         var state=mc.level.getBlockState(hit.getBlockPos());
@@ -281,46 +520,8 @@ index 00000000..a02ab253
 +            g.text(mc.font,slot.name()+" "+pct+"%",6,y,pct<20?0xFFFF806A:GREEN);y+=11;
 +         }
 +      }
-+      var cam=mc.gameRenderer.mainCamera();
-+      for(int i=0;i<marks.size();i++){
-+         Vec3 point=Vec3.atCenterOf(marks.get(i));
-+         if(point.subtract(cam.position()).dot(new Vec3(cam.forwardVector()))<=0.05)continue;
-+         Vec3 q=mc.gameRenderer.projectPointToScreen(point);
-+         if(Math.abs(q.x)<=1&&Math.abs(q.y)<=1)g.centeredText(mc.font,"W"+(i+1)+"  "+(int)point.distanceTo(p.position())+"m",
-+             (int)((1+q.x)*g.guiWidth()/2),(int)((1-q.y)*g.guiHeight()/2),0xFFFFDC6B);
-+      }
-+      if(!map)return;
-+      int l=g.guiWidth()-60,t=15;
-+      BlockPos pos=p.blockPosition();
-+      for(int n=0;n<3;n++){
-+         int r=stripe++%25;
-+         for(int x=0;x<25;x++){
-+            int bx=pos.getX()+2*(x-12),bz=pos.getZ()+2*(r-12);
-+            int col=0xFF27303C;
-+            if(mc.level.hasChunkAt(bx,bz)){
-+               int y=mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,bx,bz)-1;
-+               if(mc.level.dimensionType().hasCeiling()){
-+                  y=pos.getY()+3;
-+                  while(y>pos.getY()-9&&mc.level.getBlockState(new BlockPos(bx,y,bz)).isAir())y--;
-+               }
-+               BlockPos b=new BlockPos(bx,y,bz);
-+               int rgb=mc.level.getBlockState(b).getMapColor(mc.level,b).col;
-+               if(rgb!=0)col=0xFF000000|rgb;
-+            }
-+            colors[r*25+x]=col;
-+         }
-+      }
-+      g.fill(l-2,t-2,l+52,t+52,0xFF10151F);
-+      for(int i=0;i<625;i++){
-+         int x=l+2*(i%25),y=t+2*(i/25);g.fill(x,y,x+2,y+2,colors[i]);
-+      }
-+      for(BlockPos b:marks){
-+         int x=l+25+(b.getX()-pos.getX())/2,y=t+25+(b.getZ()-pos.getZ())/2;
-+         if(x>=l&&x<l+50&&y>=t&&y<t+50)g.fill(x-1,y-1,x+2,y+2,0xFFFFDC6B);
-+      }
-+      g.fill(l+23,t+23,l+27,t+27,0xFF102030);
-+      g.fill(l+24,t+24,l+26,t+26,GREEN);
-+      g.centeredText(mc.font,"N",l+25,t-11,GREEN);
++      atlas.hud(mc,g);
++      extraHud(mc,g);
 +   }
 +
 +   void tick(Minecraft mc){
@@ -330,6 +531,7 @@ index 00000000..a02ab253
 +         if(session!=null) clear();
 +         session=mc.level; if(session!=null)loadMarks(mc);
 +      }
++      if(p!=null&&mc.level!=null)atlas.tick(mc);
 +      assist(mc);
 +      if(camera!=null||!aura||p==null||mc.gameMode==null||mc.level==null||mc.gui.screen()!=null
 +            ||mc.isPaused()||!p.isAlive()||p.isSpectator()||p.isUsingItem()
@@ -357,7 +559,7 @@ index 00000000..a02ab253
 +   }
 +   void clear(){
 +      if(session!=null||world!=null){
-+         camera=null;zoom=1;marks.clear();session=world=null;masked=Collections.emptySet();aura=players=false;reset();
++         camera=null;zoom=1;atlas.flush();boxes.clear();flight=bridge=sorting=crystal=false;session=world=null;masked=Collections.emptySet();aura=players=false;reset();
 +      }
 +   }
 +   void toggle(Minecraft mc){
@@ -434,34 +636,46 @@ index 00000000..a02ab253
 +         }else if(page==2){
 +            row(110,39,188,"Kill Aura",aura,MINT,()->aura=!aura);
 +            row(110,63,188,"Include players",players,0xFFFFB066,()->players=!players);
++            mod(0,4,14,equip);mod(1,4,15,crystal);
++            
 +         }else if(page==3){
 +            mod(0,0,10,autoSprint);mod(1,0,11,minecraft.options.toggleCrouch().get());
 +            mod(0,1,7,tool);mod(1,1,8,totem);
-+            mod(0,2,9,minecraft.player.getAbilities().flying);
++            mod(0,2,9,flight);
 +            mod(1,2,3,camera!=null);
-+            row(110,111,188,"Request seed   /   /seed",false,0,()->{
-+               if(minecraft.getConnection()!=null){onClose();minecraft.getConnection().sendCommand("seed");}
-+            });
-+            row(110,135,188,"Audio / resource packs",false,0,()->minecraft.gui.setScreen(
++            mod(0,3,16,water);mod(1,3,17,safe);
++            mod(0,4,18,bridge);
++            row(205,135,93,diagonal?"Diagonal":"Straight",false,0,()->diagonal=!diagonal);
++            mod(0,5,22,sorting);
++
++            row(205,159,93,"Audio packs",false,0,()->minecraft.gui.setScreen(
 +               new net.minecraft.client.gui.screens.packs.PackSelectionScreen(minecraft.getResourcePackRepository(),
 +               packs->{minecraft.options.updateResourcePacks(packs);minecraft.gui.setScreen(this);},
 +               minecraft.getResourcePackDirectory(),Component.literal("CarbonClient / Resource packs"))));
 +         }else if(page==4){
-+            mod(0,0,2,bright);mod(1,0,4,map);
++            mod(0,0,2,bright);mod(1,0,4,false);
 +            mod(0,1,6,armor);mod(1,1,12,coordinates);
 +            mod(0,2,1,zoom>1);
 +            row(205,87,93,"Lens  "+scale+"x",false,0,()->{scale=scale==6?2:scale+1;if(zoom>1)zoom=scale;});
-+            row(110,111,188,"Save waypoint   "+marks.size()+" / 5",false,0,()->mark(minecraft,false));
-+            row(110,135,188,"Undo last waypoint",false,0,()->mark(minecraft,true));
++            mod(0,3,5,false);mod(1,3,23,atlas.banners);
++            mod(0,4,24,atlas.deaths);mod(1,4,21,noFog);
++            row(110,159,188,"HUD and storage",false,0,()->page=6);
++         }else if(page==6){
++            mod(0,0,19,fps);mod(1,0,20,chests);
++            row(110,63,188,right?"FPS: right":"FPS: left",false,0,()->right=!right);
++            row(110,87,188,tint?"FPS: mint":"FPS: white",false,0,()->tint=!tint);
++            row(110,111,188,"Visual settings",false,0,()->page=4);
 +         }else{
-+            for(int n=0;n<keys.length;n++){
-+               final int i=n;
++            row(110,166,188,"Next keys   "+(bank+1)+" / 3",false,0,()->{binding=-1;bank=(bank+1)%3;});
++            for(int n=0;n<12&&bank*12+n<keys.length;n++){
++               final int i=bank*12+n;
 +               String label=names[i]+"  "+(binding==i?"...":keys[i]==0?"-":Character.toString((char)keys[i]));
-+               row(110+95*(i%2),39+(i/2)*21,93,label,false,0,()->binding=i);
++               row(110+95*(n%2),39+(n/2)*21,93,label,false,0,()->binding=i);
++
 +            }
 +         }
 +      }
-+      private int binding=-1;
++      private int binding=-1,bank;
 +      private void mod(int c,int r,int id,boolean on){
 +         row(110+95*c,39+24*r,93,names[id],on,MINT,()->activate(minecraft,id));
 +      }
@@ -481,8 +695,8 @@ index 00000000..a02ab253
 +         g.fill(l,t,l+310,t+2,MINT);
 +         g.fill(l,t+32,l+310,t+33,0xFF2B3646);
 +         g.text(font,"CarbonClient",l+11,t+13,MINT,false);
-+         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z"}[page],l+110,t+13,0xFFEAF2FC,false);
-+         g.text(font,"v2",l+282,t+13,0xFF92A3BA,false);
++         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z","HUD"}[page],l+110,t+13,0xFFEAF2FC,false);
++         g.text(font,"v3",l+282,t+13,0xFF92A3BA,false);
 +         g.fill(l+6,t+39+21*page,l+8,t+59+21*page,MINT);
 +         if(page==1){
 +            g.text(font,"Active while X-ray is on.",l+111,t+144,0xFFA6BACD,false);
@@ -491,8 +705,9 @@ index 00000000..a02ab253
 +         if(page==2){
 +            g.text(font,"Nearest visible enemy in reach.",l+111,t+99,0xFFA6BACD,false);
 +            g.text(font,"Use only where allowed.",l+111,t+113,0xFFA6BACD,false);
++            g.text(font,"Crystals can hurt you too.",l+111,t+165,0xFFFFB066,false);
 +         }
-+         if(page==3||page==4)g.text(font,page==3?"Fly requires permission.":"Waypoints save per dimension.",l+111,t+169,0xFFA6BACD,false);
++
 +         if(noteTicks>0)g.centeredText(font,note,width/2,t+202,MINT);
 +         super.extractRenderState(g,x,y,dt);
 +      }
@@ -581,6 +796,125 @@ index 00000000..a02ab253
 +      }
 +      g.text(mc.font,"CarbonClient  /  X-ray  /  "+(selected.isEmpty()?"Select ores with *":limit+" of 8")+"  /  * settings",6,6,0xFF63F5C4);
 +   }
++
++   private final List<BlockPos> boxes=new ArrayList<>();
++   private void extraHud(Minecraft mc,GuiGraphicsExtractor g){
++      if(fps){
++         String text=mc.getFps()+" FPS";
++         g.text(mc.font,text,right?g.guiWidth()-mc.font.width(text)-6:6,6,tint?GREEN:0xffffffff);
++      }
++      if(!chests||mc.level==null)return;
++      var cam=mc.gameRenderer.mainCamera();
++      Vec3 dir=new Vec3(cam.forwardVector());
++      for(var b:boxes){
++         Vec3 center=Vec3.atCenterOf(b);
++         if(center.subtract(cam.position()).dot(dir)<.1)continue;
++         Vec3 pt=mc.gameRenderer.projectPointToScreen(center);
++         if(Math.abs(pt.x)>1||Math.abs(pt.y)>1)continue;
++         int x=(int)((1+pt.x)*g.guiWidth()/2),y=(int)((1-pt.y)*g.guiHeight()/2);
++         g.fill(x-5,y-4,x+5,y+4,0xffffbb55);
++         g.fill(x-5,y-1,x+5,y,0xff502e12);
++         g.fill(x-1,y-2,x+1,y+1,0xffffffff);
++      }
++   }
++   private double rating(ItemStack stack,EquipmentSlot slot){
++      double[] score={0};
++      stack.forEachModifier(slot,(a,m)->{
++         if(a.equals(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR))score[0]+=m.amount();
++         if(a.equals(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS))score[0]+=m.amount()*.1;
++      });
++      return score[0];
++   }
++   private void exchange(Minecraft mc,int from,int to){
++      var p=mc.player;var menu=p.inventoryMenu;
++      for(int i:new int[]{from,to,from}){
++         mc.gameMode.handleContainerInput(menu.containerId,i,0,net.minecraft.world.inventory.ContainerInput.PICKUP,p);
++         if(menu.getCarried().isEmpty())break;
++      }
++   }
++   private void extra(Minecraft mc){
++      var p=mc.player;var w=mc.level;
++      if(p.isSpectator())return;
++      if(chests&&p.tickCount%15==0){
++         boxes.clear();
++         for(int x=-3;x<=3;x++)for(int z=-3;z<=3;z++){
++            var chunk=w.getChunkSource().getChunk((p.getBlockX()>>4)+x,(p.getBlockZ()>>4)+z,net.minecraft.world.level.chunk.status.ChunkStatus.FULL,false);
++            if(chunk!=null)for(var e:chunk.getBlockEntities().values())
++               if(e instanceof ChestBlockEntity||e instanceof BarrelBlockEntity||e instanceof EnderChestBlockEntity||e instanceof ShulkerBoxBlockEntity)boxes.add(e.getBlockPos());
++         }
++      }
++      if(p.isUsingItem()||mc.options.keyUse.isDown()||p.containerMenu!=p.inventoryMenu||!p.inventoryMenu.getCarried().isEmpty())return;
++      if(bridge&&p.onGround()&&!p.isPassenger())build(mc);
++      if(crystal&&p.tickCount%10==0&&p.getMainHandItem().is(Items.END_CRYSTAL))crystals(mc);
++      if(p.tickCount%3!=0)return;
++      var menu=p.inventoryMenu;
++      if(sorting){
++         for(int i=9;i<35;i++){
++            int best=i;
++            for(int j=i+1;j<=35;j++){
++               var a=menu.getSlot(j).getItem();var b=menu.getSlot(best).getItem();
++               if(!a.isEmpty()&&(b.isEmpty()||a.getHoverName().getString().compareTo(b.getHoverName().getString())<0))best=j;
++            }
++            if(best!=i){exchange(mc,best,i);return;}
++         }
++         sorting=false;notifyUser("Backpack sorted");
++      }
++      if(equip)for(int i=9;i<=44;i++){
++         var item=menu.getSlot(i).getItem();if(item.isEmpty())continue;
++         var slot=p.getEquipmentSlotForItem(item);
++         int dest=switch(slot){case HEAD->5;case CHEST->6;case LEGS->7;case FEET->8;default->-1;};
++         if(dest<0||!menu.getSlot(dest).mayPlace(item)||!menu.getSlot(dest).mayPickup(p))continue;
++         var old=menu.getSlot(dest).getItem();
++         if(!old.is(Items.ELYTRA)&&rating(item,slot)>rating(old,slot)){exchange(mc,i,dest);return;}
++      }
++   }
++   private boolean useFace(Minecraft mc,BlockPos pos,Direction face){
++      Vec3 point=Vec3.atCenterOf(pos).add(face.getUnitVec3().scale(.5));
++      if(point.distanceTo(mc.player.getEyePosition())>mc.player.blockInteractionRange())return false;
++      return mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,new BlockHitResult(point,face,pos,false)).consumesAction();
++   }
++   private void build(Minecraft mc){
++      var p=mc.player;var inv=p.getInventory();var w=mc.level;
++      var o=mc.options;
++      int f=(o.keyUp.isDown()?1:0)-(o.keyDown.isDown()?1:0),s=(o.keyLeft.isDown()?1:0)-(o.keyRight.isDown()?1:0);
++      if(f==0&&s==0)return;
++      Vec3 v=new Vec3(s,0,f).normalize().yRot((float)-Math.toRadians(p.getYRot()));
++      double x=v.x,z=v.z;
++      if(!diagonal){if(Math.abs(x)>Math.abs(z))z=0;else x=0;}
++      BlockPos base=p.blockPosition().below(),next=BlockPos.containing(p.getX()+x*.85,base.getY(),p.getZ()+z*.85);
++      if(!w.getBlockState(next).isAir())return;
++      for(BlockPos b:new BlockPos[]{next,new BlockPos(next.getX(),base.getY(),base.getZ()),new BlockPos(base.getX(),base.getY(),next.getZ())}){
++         if(!w.getBlockState(b).isAir())continue;
++         for(Direction d:Direction.Plane.HORIZONTAL){
++            var support=b.relative(d);
++            if(!w.getBlockState(support).isFaceSturdy(w,support,d.getOpposite()))continue;
++            int original=inv.getSelectedSlot();
++            for(int i=0;i<9;i++){
++               int slot=(original+i)%9;
++               if(inv.getItem(slot).getItem() instanceof BlockItem item&&item.getBlock().defaultBlockState().isCollisionShapeFullBlock(w,b)){
++                  inv.setSelectedSlot(slot);useFace(mc,support,d.getOpposite());inv.setSelectedSlot(original);return;
++               }
++            }
++         }
++      }
++   }
++   private void crystals(Minecraft mc){
++      var p=mc.player;var w=mc.level;
++      for(var e:w.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,p.getBoundingBox().inflate(7))){
++         if(!(e instanceof net.minecraft.world.entity.monster.Enemy)||!e.isAlive()||!p.hasLineOfSight(e))continue;
++         for(var c:w.getEntitiesOfClass(net.minecraft.world.entity.boss.enderdragon.EndCrystal.class,e.getBoundingBox().inflate(3))){
++            if(p.distanceTo(c)<=p.entityInteractionRange()&&p.hasLineOfSight(c)){
++               mc.gameMode.attack(p,c);return;
++            }
++         }
++         BlockPos b=e.blockPosition().below();
++         for(var q:BlockPos.betweenClosed(b.offset(-2,0,-2),b.offset(2,0,2))){
++            var state=w.getBlockState(q);
++            if((state.is(Blocks.OBSIDIAN)||state.is(Blocks.BEDROCK))&&w.isEmptyBlock(q.above())&&w.isEmptyBlock(q.above(2))
++               &&p.getEyePosition().distanceTo(Vec3.atBottomCenterOf(q.above()))<=p.entityInteractionRange()&&useFace(mc,q.immutable(),Direction.UP))return;
++         }
++      }
++   }
 +}
 diff --git a/game/src/main/java/net/minecraft/client/gui/Gui.java b/game/src/main/java/net/minecraft/client/gui/Gui.java
 index 988bf432..6b1bc58c 100644
@@ -655,7 +989,7 @@ index e27c6afb..b271e39a 100644
           this.options.keyUp.isDown(),
           this.options.keyDown.isDown(),
 diff --git a/game/src/main/java/net/minecraft/client/player/LocalPlayer.java b/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
-index e16c6c37..391d54ad 100644
+index e16c6c37..0a8c37f5 100644
 --- a/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
 +++ b/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
 @@ -824,7 +824,7 @@ public class LocalPlayer extends AbstractClientPlayer {
@@ -667,6 +1001,25 @@ index e16c6c37..391d54ad 100644
              this.setSprinting(true);
           }
        }
+@@ -1302,4 +1302,18 @@ public class LocalPlayer extends AbstractClientPlayer {
+          return hitResult;
+       }
+    }
++   @Override protected boolean isStayingOnGroundSurface(){
++      return super.isStayingOnGroundSurface()||net.minecraft.client.gui.DebrisOverlay.safe||net.minecraft.client.gui.DebrisOverlay.bridge;
++   }
++   @Override public boolean canStandOnFluid(net.minecraft.world.level.material.FluidState f){
++      return super.canStandOnFluid(f)||net.minecraft.client.gui.DebrisOverlay.water&&!isShiftKeyDown()&&f.is(net.minecraft.tags.FluidTags.WATER);
++   }
++   @Override public void travel(Vec3 input){
++      if(!net.minecraft.client.gui.DebrisOverlay.flight||isPassenger()||isSpectator()){super.travel(input);return;}
++      var opt=this.minecraft.options;
++      double y=(opt.keyJump.isDown()?1:0)-(opt.keyShift.isDown()?1:0);
++      Vec3 dir=new Vec3(input.x,y,input.z).normalize().yRot((float)-Math.toRadians(getYRot()));
++      move(net.minecraft.world.entity.MoverType.SELF,dir.scale(opt.keySprint.isDown()?.65:.32));
++      setDeltaMovement(Vec3.ZERO);fallDistance=0;
++   }
+ }
 diff --git a/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java b/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
 index 083098f6..eb89463e 100644
 --- a/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
@@ -694,10 +1047,23 @@ index 9c5b0bd8..22475d4d 100644
     }
  
     @Override
+diff --git a/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java b/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
+index e3da12bc..d19be8f4 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
++++ b/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
+@@ -86,7 +86,7 @@ public class FogRenderer implements AutoCloseable {
+    }
+ 
+    public GpuBufferSlice getBuffer(final FogRenderer.FogMode mode) {
+-      if (!fogEnabled) {
++      if (!fogEnabled || net.minecraft.client.gui.DebrisOverlay.noFog) {
+          return this.emptyBuffer.slice(0L, FOG_UBO_SIZE);
+       }
+ 
 PATCH
 git diff --check
 npm ci --ignore-scripts
-sed -i "s/<title>.*<\/title>/<title>CarbonClient v2 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
+sed -i "s/<title>.*<\/title>/<title>CarbonClient v3 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
 # The pinned source ships neither external audio archive. Keep the server,
 # remove the missing audio from the browser manifest and skip music export.
 sed -i '/{ url: "sounds\.epk/d' target_teavm_wasm_gc/src/web/index.html
