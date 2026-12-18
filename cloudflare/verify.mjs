@@ -1,5 +1,6 @@
 // node cloudflare/verify.mjs <unpacked github artifact> <prepared release> <v3 backup>
 import worker from './worker.mjs';
+import {launcher} from './launcher.mjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const [build,release,backup]=process.argv.slice(2);
@@ -23,17 +24,24 @@ const request=(name,method='GET')=>worker.fetch(new Request('https://example.org
 async function same(name,dir){
  const res=await request(name);
  assert.equal(res.status,200);
- assert.deepEqual(Buffer.from(await res.arrayBuffer()),read(dir,name||'index.html'));
+ if(!name||name==='index.html'){
+  const actual=await res.text();
+  assert.equal(actual,launcher(read(dir,'index.html').toString()));
+  assert.ok(actual.includes("window.open('about:blank'"));
+  assert.ok(!actual.includes('<iframe'));
+  return;
+ }
+ assert.deepEqual(Buffer.from(await res.arrayBuffer()),read(dir,name==='play'?'index.html':name));
 }
 await same('',backup);
 await same('a0f935bb80bd8bfe-0.bin',backup);
 active='ffffffffffffffff';await same('',backup);
 for(const name of Object.keys(manifest.files))await same(name,build);
-active=prefix;await same('',build);await same('index.html',build);
+active=prefix;await same('',build);await same('index.html',build);await same('play',build);
 assert.equal((await request('missing')).status,404);
 assert.equal((await request('','PUT')).status,405);
 const [first]=Object.keys(manifest.files);
 omit=manifest.files[first][0][0];
 assert.equal((await request(first)).status,503);
-active=null; await same('',backup);
+active=null; await same('',backup);await same('play',backup);
 console.log('Fallback, files, activation, method limits, missing piece and rollback passed');
