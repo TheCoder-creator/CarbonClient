@@ -2,7 +2,7 @@ name: Build Nether client
 on:
   push:
     branches: [ancient-debris-26.2]
-    paths: [build-debris.sh, audio.py, split.mjs, .github/workflows/debris.yml]
+    paths: [build-debris.sh, audio.py, sounds.epk, package_audio.py, split.mjs, .github/workflows/debris.yml]
 permissions:
   contents: read
 jobs:
@@ -59,6 +59,9 @@ jobs:
           path: compiled
       - run: |
           bash build-debris.sh prepare
+          if [[ -f sounds.epk ]]; then
+            python3 package_audio.py compiled/assets.epk sounds.epk debris-26.2.*/game/src/main/resources/assets/minecraft/sounds.json
+          fi
           cd debris-26.2.*/
           mkdir -p target_teavm_wasm_gc/build/web
           cp ../compiled/* target_teavm_wasm_gc/build/web/
