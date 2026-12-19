@@ -2,7 +2,7 @@ name: Build Nether client
 on:
   push:
     branches: [ancient-debris-26.2]
-    paths: [build-debris.sh, audio.py, sounds.epk, package_audio.py, split.mjs, .github/workflows/debris.yml]
+    paths: [build-debris.sh, Classic.java, audio.py, sounds.epk, package_audio.py, split.mjs, .github/workflows/debris.yml]
 permissions:
   contents: read
 jobs:
@@ -30,7 +30,7 @@ jobs:
         id: wasm
         with:
           path: compiled
-          key: wasm-v1-${{ runner.os }}-${{ hashFiles('build-debris.sh', 'audio.py') }}
+          key: wasm-v2-${{ runner.os }}-${{ hashFiles('build-debris.sh', 'Classic.java', 'audio.py') }}
       - if: steps.wasm.outputs.cache-hit != 'true'
         run: |
           if ! command -v ffmpeg >/dev/null; then

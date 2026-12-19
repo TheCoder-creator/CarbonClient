@@ -56,19 +56,90 @@ index 82e7dcd5..a7d3a36b 100644
  					pkt.entityDistanceScaling, pkt.pauseRequested);
  			break;
 diff --git a/game/src/main/java/net/minecraft/client/Camera.java b/game/src/main/java/net/minecraft/client/Camera.java
-index 9129e9ae..c121472d 100644
+index 9129e9ae..c067a289 100644
 --- a/game/src/main/java/net/minecraft/client/Camera.java
 +++ b/game/src/main/java/net/minecraft/client/Camera.java
-@@ -98,7 +98,8 @@ public class Camera implements TrackedWaypoint.Camera {
+@@ -1,4 +1,5 @@
+ package net.minecraft.client;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.mojang.blaze3d.systems.RenderSystem;
+ import java.util.Arrays;
+@@ -98,12 +99,14 @@ public class Camera implements TrackedWaypoint.Camera {
  
           float partialTicks = this.getCameraEntityPartialTicks(deltaTracker);
           this.alignWithEntity(partialTicks);
 -         this.fov = this.calculateFov(partialTicks);
++         if(Classic.FreeLook.on)this.setRotation(this.yRot+Classic.yaw,Math.max(-90,Math.min(90,this.xRot+Classic.pitch)));
 +         if(net.minecraft.client.gui.DebrisOverlay.camera!=null && this.minecraft.isLocalServer()) this.setPosition(net.minecraft.client.gui.DebrisOverlay.camera);
 +         this.fov = this.calculateFov(partialTicks) / net.minecraft.client.gui.DebrisOverlay.zoom;
           this.hudFov = this.calculateHudFov(partialTicks);
           this.prepareCullFrustum(this.getViewRotationMatrix(this.cachedViewRotMatrix), this.createProjectionMatrixForCulling(), this.position);
           float windowWidth = this.minecraft.getWindow().getWidth();
+          float windowHeight = this.minecraft.getWindow().getHeight();
+-         this.setupPerspective(0.05F, this.depthFar, this.fov, windowWidth, windowHeight);
++         this.setupPerspective(0.05F, this.depthFar, this.fov, Classic.Aspect.on?windowHeight*4/3:windowWidth, windowHeight);
+          this.initialized = true;
+       }
+    }
+@@ -220,7 +223,7 @@ public class Camera implements TrackedWaypoint.Camera {
+          return 90.0F;
+       }
+ 
+-      float fov = this.minecraft.options.fov().get().intValue() * Mth.lerp(partialTicks, this.oldFovModifier, this.fovModifier);
++      float fov = this.minecraft.options.fov().get().intValue() * (Classic.NoFov.on?1:Mth.lerp(partialTicks, this.oldFovModifier, this.fovModifier));
+       return this.modifyFovBasedOnDeathOrFluid(partialTicks, fov);
+    }
+ 
+@@ -292,6 +295,7 @@ public class Camera implements TrackedWaypoint.Camera {
+    }
+ 
+    private float getMaxZoom(float cameraDist) {
++      if(Classic.CameraClip.on)return cameraDist;
+       float jitterScale = 0.1F;
+ 
+       for (int i = 0; i < 8; i++) {
+diff --git a/game/src/main/java/net/minecraft/client/DeltaTracker.java b/game/src/main/java/net/minecraft/client/DeltaTracker.java
+index 3b2367cf..33bcb6a6 100644
+--- a/game/src/main/java/net/minecraft/client/DeltaTracker.java
++++ b/game/src/main/java/net/minecraft/client/DeltaTracker.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client;
++import net.minecraft.client.gui.Classic;
+ 
+ import it.unimi.dsi.fastutil.floats.FloatUnaryOperator;
+ 
+@@ -55,6 +56,7 @@ public interface DeltaTracker {
+ 
+       public int advanceGameTime(final long currentMs) {
+          this.deltaTicks = (float)(currentMs - this.lastMs) / this.targetMsptProvider.apply(this.msPerTick);
++         if(Classic.Timer.on&&net.minecraft.client.gui.DebrisOverlay.privateGame(Minecraft.getInstance()))this.deltaTicks*=1.35f;
+          this.lastMs = currentMs;
+          this.deltaTickResidual = this.deltaTickResidual + this.deltaTicks;
+          int ticks = (int)this.deltaTickResidual;
+diff --git a/game/src/main/java/net/minecraft/client/KeyMapping.java b/game/src/main/java/net/minecraft/client/KeyMapping.java
+index 9a786fdd..e3bb2540 100644
+--- a/game/src/main/java/net/minecraft/client/KeyMapping.java
++++ b/game/src/main/java/net/minecraft/client/KeyMapping.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.Maps;
+ import com.mojang.blaze3d.platform.InputConstants;
+@@ -103,6 +104,12 @@ public class KeyMapping implements Comparable<KeyMapping> {
+       this.registerMapping(this.key);
+    }
+ 
++   public boolean carbonMovement(){
++      var mc=Minecraft.getInstance();
++      return isDown()||Classic.InventoryMove.on&&mc.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>
++         &&key.getType()==InputConstants.Type.KEYSYM&&key.getValue()>=0&&InputConstants.isKeyDown(mc.getWindow(),key.getValue());
++   }
++
+    public boolean isDown() {
+       return this.isDown;
+    }
 diff --git a/game/src/main/java/net/minecraft/client/KeyboardHandler.java b/game/src/main/java/net/minecraft/client/KeyboardHandler.java
 index 27527818..c323dcfe 100644
 --- a/game/src/main/java/net/minecraft/client/KeyboardHandler.java
@@ -86,10 +157,16 @@ index 27527818..c323dcfe 100644
                 || this.minecraft.gui.screen() instanceof PauseScreen pauseScreen && !pauseScreen.showsPauseMenu()
                 || this.minecraft.gui.screen() instanceof GameModeSwitcherScreen;
 diff --git a/game/src/main/java/net/minecraft/client/Minecraft.java b/game/src/main/java/net/minecraft/client/Minecraft.java
-index e9129f76..b7baa7e7 100644
+index e9129f76..3aefb800 100644
 --- a/game/src/main/java/net/minecraft/client/Minecraft.java
 +++ b/game/src/main/java/net/minecraft/client/Minecraft.java
-@@ -754,7 +754,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+@@ -1,4 +1,5 @@
+ package net.minecraft.client;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.ImmutableList;
+ import com.google.common.collect.UnmodifiableIterator;
+@@ -754,7 +755,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
  
     private String createTitle() {
        StringBuilder builder = new StringBuilder(
@@ -98,7 +175,63 @@ index e9129f76..b7baa7e7 100644
        if (checkModStatus().shouldReportAsModified()) {
           builder.append("*");
        }
-@@ -2372,6 +2372,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+@@ -1784,7 +1785,8 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+          this.missTime = 0;
+       }
+ 
+-      if (this.missTime <= 0 && !this.player.isUsingItem()) {
++      if (this.missTime <= 0 && (!this.player.isUsingItem()||Classic.MultiActions.on)) {
++         if(this.options.keyAttack.isDown()&&(Classic.Nuker.on||Classic.BedBreaker.on))return;
+          ItemStack heldItem = this.player.getItemInHand(InteractionHand.MAIN_HAND);
+          if (!heldItem.has(DataComponents.PIERCING_WEAPON)) {
+             if (down && this.hitResult != null && this.hitResult.getType() == HitResult.Type.BLOCK) {
+@@ -1812,7 +1814,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+       if (this.hitResult == null) {
+          LOGGER.error("Null returned as 'hitResult', this shouldn't happen!");
+          if (this.gameMode.hasMissTime()) {
+-            this.missTime = 10;
++            this.missTime = Classic.NoMissCooldown.on?0:10;
+          }
+ 
+          return false;
+@@ -1871,7 +1873,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+                   }
+                case MISS:
+                   if (this.gameMode.hasMissTime()) {
+-                     this.missTime = 10;
++                     this.missTime = Classic.NoMissCooldown.on?0:10;
+                   }
+ 
+                   this.player.resetAttackStrengthTicker();
+@@ -1885,7 +1887,8 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+ 
+    private void startUseItem() {
+       if (!this.gameMode.isDestroying()) {
+-         this.rightClickDelay = 4;
++         this.rightClickDelay = Classic.FastUse.on||Classic.FastExp.on&&this.player.getMainHandItem().is(net.minecraft.world.item.Items.EXPERIENCE_BOTTLE)
++            ||Classic.FastPlace.on&&this.player.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem?1:4;
+          if (!this.player.isHandsBusy()) {
+             if (this.hitResult == null) {
+                LOGGER.warn("Null returned as 'hitResult', this shouldn't happen!");
+@@ -2201,7 +2204,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+ 
+       boolean instantAttack = false;
+       if (this.player.isUsingItem()) {
+-         if (!this.options.keyUse.isDown()) {
++         if (!this.options.keyUse.isDown()&&!Classic.holding(this.player)) {
+             this.gameMode.releaseUsingItem(this.player);
+          }
+ 
+@@ -2223,7 +2226,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+          }
+ 
+          while (this.options.keyPickItem.consumeClick()) {
+-            this.pickBlockOrEntity();
++            if(!Classic.middle(this))this.pickBlockOrEntity();
+          }
+ 
+          if (this.player.isSpectator()) {
+@@ -2372,6 +2375,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
              loadTracker.setServerChunkStatusView(this.singleplayerServer.createChunkLoadStatusView(chunkStatusViewRadius));
           }
           this.isLocalServer = true;
@@ -106,7 +239,7 @@ index e9129f76..b7baa7e7 100644
           this.quickPlayLog
              .setWorldData(QuickPlayLog.Type.SINGLEPLAYER, levelSourceAccess.getLevelId(), worldStem.worldDataAndGenSettings().data().getLevelName());
        } catch (Throwable t) {
-@@ -2619,6 +2620,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+@@ -2619,6 +2623,7 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
  
           this.setScreenAndShow(screen);
           this.isLocalServer = false;
@@ -114,6 +247,46 @@ index e9129f76..b7baa7e7 100644
           this.updateLevelInEngines(null, stopSound);
           if (hadWorldState && !keepResourcePacks) {
              // Final remote/local disconnect: unlike a transient server reconfiguration,
+@@ -3141,7 +3146,8 @@ public class Minecraft extends ReentrantBlockableEventLoop<Runnable> implements
+    }
+ 
+    public boolean shouldEntityAppearGlowing(final Entity entity) {
+-      return entity.isCurrentlyGlowing()
++      return entity!=this.player&&(Classic.ESP.on&&entity instanceof net.minecraft.world.entity.LivingEntity
++            ||Classic.ItemESP.on&&entity instanceof net.minecraft.world.entity.item.ItemEntity)||entity.isCurrentlyGlowing()
+          || this.player != null && this.player.isSpectator() && this.options.keySpectatorOutlines.isDown() && entity.is(EntityTypes.PLAYER);
+    }
+ 
+diff --git a/game/src/main/java/net/minecraft/client/MouseHandler.java b/game/src/main/java/net/minecraft/client/MouseHandler.java
+index a6a9f3bb..1f623bbc 100644
+--- a/game/src/main/java/net/minecraft/client/MouseHandler.java
++++ b/game/src/main/java/net/minecraft/client/MouseHandler.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.mojang.blaze3d.Blaze3D;
+ import com.mojang.blaze3d.platform.InputConstants;
+@@ -443,7 +444,7 @@ public class MouseHandler {
+       double sens = sensitivityMod * 8.0;
+       double xo;
+       double yo;
+-      if (this.minecraft.options.smoothCamera) {
++      if (this.minecraft.options.smoothCamera||Classic.SmoothCamera.on) {
+          double dx = this.smoothTurnX.getNewDeltaValue(this.accumulatedDX * sens, mousea * sens);
+          double dy = this.smoothTurnY.getNewDeltaValue(this.accumulatedDY * sens, mousea * sens);
+          xo = dx;
+@@ -462,6 +463,10 @@ public class MouseHandler {
+ 
+       this.minecraft.getTutorial().onMouse(xo, yo);
+       if (this.minecraft.player != null) {
++         if(Classic.FreeLook.on){
++            Classic.yaw+=xo*.15f;
++            Classic.pitch=Math.max(-90,Math.min(90,Classic.pitch+(float)yo*.15f));return;
++         }
+          this.minecraft.player.turn(this.minecraft.options.invertMouseX().get() ? -xo : xo, this.minecraft.options.invertMouseY().get() ? -yo : yo);
+       }
+    }
 diff --git a/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java b/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java
 new file mode 100644
 index 00000000..7f9b6d10
@@ -350,10 +523,10 @@ index 00000000..7f9b6d10
 +}
 diff --git a/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
 new file mode 100644
-index 00000000..987d8607
+index 00000000..b5a365a8
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,649 @@
+@@ -0,0 +1,715 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -397,7 +570,7 @@ index 00000000..987d8607
 +   // Rendering reads the same mask as the chunk mesh snapshot. World and collision data stay unchanged.
 +   public static boolean lavaHidden(){return masked.contains(Blocks.LAVA);}
 +   public static boolean fireRequested;
-+   private static boolean privateGame(Minecraft mc){
++   public static boolean privateGame(Minecraft mc){
 +      if(!mc.isLocalServer())return false;
 +      var server=mc.getSingleplayerServer();
 +      return server!=null?!server.isPublished():
@@ -457,6 +630,12 @@ index 00000000..987d8607
 +      b.append(scale);
 +      for(int k:keys)b.append(',').append(k);
 +      write("carbon.v2",b.toString());
++      StringBuilder bindings=new StringBuilder();
++      for(Classic c:Classic.all)if(c.key>0)bindings.append(c.name()).append('=').append(c.key).append(',');
++      write("carbon.classic.keys",bindings.toString());
++      StringBuilder config=new StringBuilder();
++      if(Classic.AutoConfig.on)for(Classic c:Classic.all)if(c.visual()&&c.on)config.append(c.name()).append(',');
++      write("carbon.classic.visuals",Classic.AutoConfig.on?"1,"+config:"");
 +      StringBuilder ext=new StringBuilder();
 +      for(boolean f:new boolean[]{fps,right,tint,chests,equip,water,safe,noFog,diagonal,atlas.banners,atlas.deaths})ext.append(f?'1':'0');
 +      write("carbon.v3",ext.toString());
@@ -464,6 +643,19 @@ index 00000000..987d8607
 +   }
 +   private void restore(){
 +      loaded=true;
++      try{
++         String profile=read("carbon.classic.visuals");
++         if(profile.startsWith("1,")){
++            Classic.AutoConfig.on=true;
++            for(Classic c:Classic.all)if(c.visual()&&profile.contains(","+c.name()+","))c.on=true;
++         }
++         for(String pair:read("carbon.classic.keys").split(",")){
++            int idx=pair.indexOf('=');
++            if(idx<1)continue;
++            int k=Integer.parseInt(pair.substring(idx+1));
++            if(k>=65&&k<=90)for(Classic c:Classic.all)if(c.name().equals(pair.substring(0,idx)))c.key=k;
++         }
++      }catch(Exception ignored){}
 +      try{
 +         if("1".equals(read("carbon.hideLava")))terrain.add(Blocks.LAVA);
 +         String e=read("carbon.v3");if(e.length()==11){fps=e.charAt(0)=='1';right=e.charAt(1)=='1';tint=e.charAt(2)=='1';chests=e.charAt(3)=='1';equip=e.charAt(4)=='1';water=e.charAt(5)=='1';safe=e.charAt(6)=='1';noFog=e.charAt(7)=='1';diagonal=e.charAt(8)=='1';atlas.banners=e.charAt(9)=='1';atlas.deaths=e.charAt(10)=='1';}
@@ -490,6 +682,9 @@ index 00000000..987d8607
 +   boolean key(Minecraft mc,int code){
 +      if(!loaded)restore();
 +      if(code<=0||mc.player==null)return false;
++      for(Classic c:Classic.all)if(c.key==code){
++         c.toggle(mc);notifyUser(c.name()+(c==Classic.EasyPearl||c==Classic.QuickPerspectiveSwap?"":c.on?" ON":" OFF"));return true;
++      }
 +      for(int i=0;i<keys.length;i++)if(keys[i]==code){activate(mc,i);save();return true;}
 +      return false;
 +   }
@@ -577,7 +772,7 @@ index 00000000..987d8607
 +               best=i;score=speed;
 +            }
 +         }
-+         if(inv.getSelectedSlot()!=best)inv.setSelectedSlot(best);
++         if(inv.getSelectedSlot()!=best)Classic.select(p,best);
 +      }
 +   }
 +   private void hud(Minecraft mc,GuiGraphicsExtractor g){
@@ -594,7 +789,7 @@ index 00000000..987d8607
 +            g.text(mc.font,slot.name()+" "+pct+"%",6,y,pct<20?0xFFFF806A:GREEN);y+=11;
 +         }
 +      }
-+      atlas.hud(mc,g);
++      atlas.hud(mc,g);Classic.hud(mc,g);
 +      extraHud(mc,g);
 +      // The switch requests an effect. Only display protection that the game has actually applied.
 +      var effect=p.getEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE);
@@ -618,6 +813,8 @@ index 00000000..987d8607
 +         session=mc.level; if(session!=null)loadMarks(mc);
 +      }
 +      if(p!=null&&mc.level!=null)atlas.tick(mc);
++      Classic.update(mc,players);
++      if(mc.level==null||mc.player==null)return;
 +      assist(mc);
 +      if(camera!=null||!aura||p==null||mc.gameMode==null||mc.level==null||mc.gui.screen()!=null
 +            ||mc.isPaused()||!p.isAlive()||p.isSpectator()||p.isUsingItem()
@@ -625,7 +822,7 @@ index 00000000..987d8607
 +      net.minecraft.world.entity.LivingEntity target=null;
 +      double best=Double.MAX_VALUE;
 +      for(var e:mc.level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,p.getBoundingBox().inflate(4))){
-+         if(e==p||!e.isAlive()||e.isSpectator()||!e.isAttackable()||p.isAlliedTo(e))continue;
++         if(!Classic.valid(mc,e)||e==p||!e.isAlive()||e.isSpectator()||!e.isAttackable()||p.isAlliedTo(e))continue;
 +         if(!(e instanceof net.minecraft.world.entity.monster.Enemy)
 +            && !(players && e instanceof net.minecraft.world.entity.player.Player other && !other.isCreative()))continue;
 +         double d=p.distanceToSqr(e);
@@ -633,7 +830,7 @@ index 00000000..987d8607
 +            best=d;target=e;
 +         }
 +      }
-+      if(target!=null){
++      if(target!=null&&Classic.ready(p)){
 +         mc.gameMode.attack(p,target);
 +         p.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
 +      }
@@ -645,7 +842,7 @@ index 00000000..987d8607
 +   }
 +   void clear(){
 +      if(session!=null||world!=null){
-+         camera=null;zoom=1;atlas.flush();boxes.clear();flight=bridge=sorting=crystal=false;session=world=null;masked=Collections.emptySet();aura=players=false;reset();
++         Classic.clear();camera=null;zoom=1;atlas.flush();boxes.clear();flight=bridge=sorting=crystal=false;session=world=null;masked=Collections.emptySet();aura=players=false;reset();
 +      }
 +   }
 +   void toggle(Minecraft mc){
@@ -667,7 +864,32 @@ index 00000000..987d8607
 +
 +   Screen menu(){return new Panel();}
 +   private final class Panel extends Screen {
-+      private int page,left,top;
++      private int page,left,top,group;
++      private boolean bindMode;
++      private Classic pending;
++      private String help="";
++      private void classics(){
++         if(group<0){
++            for(int i=0;i<Classic.groups.length;i++){
++               int which=i;
++               row(10+(i%2)*146,39+(i/2)*25,143,Classic.groups[i],false,0,()->group=which);
++            }
++            row(10,141,143,"Back",false,0,()->page=0);
++            row(156,141,143,"All off",false,0,()->{for(Classic c:Classic.all)c.on=false;Classic.clear();});
++            return;
++         }
++         for(int n=0;n<15&&group*15+n<Classic.all.length;n++){
++            var c=Classic.all[group*15+n];
++            String label=c.name()+(bindMode?" "+(pending==c?"?":c.key==0?"-":Character.toString((char)c.key)):"");
++            int x=10+97*(n%3),y=39+21*(n/3);
++            row(x,y,95,label,c.on,0xff60eaca,()->{if(bindMode)pending=c;
++               else if(c==Classic.Kick&&pending!=c){pending=c;notifyUser("Click Kick again to disconnect");}
++               else{pending=null;c.toggle(minecraft);}});
++         }
++         row(10,146,95,"Groups",false,0,()->{group=-1;pending=null;});
++         row(107,146,95,bindMode?"Bind A-Z":"Bind keys",bindMode,MINT,()->{pending=null;bindMode=!bindMode;});
++         row(204,146,95,"Next   "+(group+1)+"/"+Classic.groups.length,false,0,()->{pending=null;group=(group+1)%Classic.groups.length;});
++      }
 +      private static final int MINT=0xFF63F5C4;
 +      Panel(){super(Component.literal("CarbonClient"));}
 +      private void row(int x,int y,int w,String name,boolean enabled,int color,Runnable action){
@@ -678,7 +900,19 @@ index 00000000..987d8607
 +               int x=getX(),y=getY(),end=x+getWidth();
 +               g.fill(x,y,end,y+20,isHoveredOrFocused()?0xFF314050:enabled?0xFF203838:0xFF1D2430);
 +               g.fill(x,y,x+2,y+20,enabled?color:0xFF455164);
-+               g.text(face,getMessage(),x+7,y+6,enabled?color:0xFFE1E6EF,false);
++               boolean compact=page==7&&getY()<top+145&&group>=0;
++               int available=getWidth()-(compact?9:color==0?21:30);
++               String label=getMessage().getString();
++               if(compact&&isHoveredOrFocused()){
++                  int index=group*15+(y-top-39)/21*3+(x-left-10)/97;
++                  if(index<Classic.all.length)help=Classic.all[index].hint;
++               }
++               if(face.width(label)>available){
++                  float scale=available/(float)face.width(label);
++                  g.pose().pushMatrix();g.pose().translate(x+4f,y+10f-4f*scale);g.pose().scale(scale,scale);
++                  g.text(face,label,0,0,enabled?color:0xFFE1E6EF,false);g.pose().popMatrix();
++               }else g.text(face,label,x+5,y+6,enabled?color:0xFFE1E6EF,false);
++               if(compact)return;
 +               if(color==0)g.text(face,">",end-12,y+6,MINT,false);
 +               else {
 +                  g.fill(end-23,y+6,end-5,y+14,enabled?color:0xFF485468);
@@ -696,13 +930,14 @@ index 00000000..987d8607
 +      }
 +      protected void init(){
 +         left=width/2-155;top=height/2-99;
++         if(page==7){classics();return;}
 +         row(10,39,90,"X-ray",false,0,()->page=0);
 +         row(10,60,90,"Terrain",false,0,()->page=1);
 +         row(10,81,90,"Combat",false,0,()->page=2);
 +         row(10,102,90,"Utility",false,0,()->page=3);
 +         row(10,123,90,"Visual",false,0,()->page=4);
 +         row(10,144,90,"Keys",false,0,()->{binding=-1;page=5;});
-+         row(10,167,90,"Done",false,0,this::onClose);
++         row(10,167,90,"Classic",false,0,()->{group=-1;page=7;bindMode=false;pending=null;});
 +         if(page==0){
 +            row(110,39,188,"X-ray",world!=null,MINT,()->toggle(minecraft));
 +            int i=0;
@@ -768,13 +1003,15 @@ index 00000000..987d8607
 +         row(110+95*c,39+24*r,93,names[id],on,MINT,()->activate(minecraft,id));
 +      }
 +      public boolean keyPressed(net.minecraft.client.input.KeyEvent event){
-+         if(page!=5||binding<0)return super.keyPressed(event);
++         if((pending==null||!bindMode)&&(page!=5||binding<0))return super.keyPressed(event);
 +         int k=event.key();
-+         if(k==256){binding=-1;rebuildWidgets();return true;}
++         if(k==256){pending=null;binding=-1;rebuildWidgets();return true;}
 +         if(k==259||k==261)k=0;
 +         else if(k<65||k>90){notifyUser("Choose A-Z or Backspace to clear");return true;}
 +         for(int i=0;i<keys.length;i++)if(keys[i]==k)keys[i]=0;
-+         keys[binding]=k;binding=-1;save();rebuildWidgets();return true;
++         for(Classic c:Classic.all)if(c.key==k)c.key=0;
++         if(pending!=null){pending.key=k;pending=null;}else keys[binding]=k;
++         binding=-1;save();rebuildWidgets();return true;
 +      }
 +      public void extractRenderState(GuiGraphicsExtractor g,int x,int y,float dt){
 +         int l=left,t=top;
@@ -783,9 +1020,9 @@ index 00000000..987d8607
 +         g.fill(l,t,l+310,t+2,MINT);
 +         g.fill(l,t+32,l+310,t+33,0xFF2B3646);
 +         g.text(font,"CarbonClient",l+11,t+13,MINT,false);
-+         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z","HUD"}[page],l+110,t+13,0xFFEAF2FC,false);
-+         g.text(font,"v3.1",l+276,t+13,0xFF92A3BA,false);
-+         g.fill(l+6,t+39+21*page,l+8,t+59+21*page,MINT);
++         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z","HUD",group<0?"CLASSIC":"CLASSIC / "+Classic.groups[group]}[page],l+110,t+13,0xFFEAF2FC,false);
++         g.text(font,"v4",l+276,t+13,0xFF92A3BA,false);
++         if(page!=7)g.fill(l+6,t+39+21*page,l+8,t+59+21*page,MINT);
 +         if(page==1){
 +            g.text(font,"Hidden lava still burns.",l+111,t+177,0xFFFFB066,false);
 +         }
@@ -796,7 +1033,9 @@ index 00000000..987d8607
 +         }
 +
 +         if(noteTicks>0)g.centeredText(font,note,width/2,t+202,MINT);
++         help=group<0?"Choose a group    /    Esc to close":"Hover for details    /    Esc to close";
 +         super.extractRenderState(g,x,y,dt);
++         if(page==7)g.centeredText(font,pending!=null?(bindMode?"A-Z to bind, Backspace to clear":"Click Kick again to disconnect"):help,l+155,t+177,0xffbfd6e4);
 +      }
 +   }
 +   private static double gap(double value,int section){
@@ -849,7 +1088,7 @@ index 00000000..987d8607
 +   }
 +   void draw(Minecraft mc,GuiGraphicsExtractor g){
 +      if(mc.player==null)return;
-+      hud(mc,g);
++      hud(mc,g);Classic.hud(mc,g);
 +      if(coordinates){
 +         BlockPos pos=mc.player.blockPosition();
 +         g.text(mc.font,"XYZ  "+pos.getX()+"  "+pos.getY()+"  "+pos.getZ(),6,19,0xFFE3EBF4);
@@ -1040,6 +1279,109 @@ index 988bf432..6b1bc58c 100644
           profiler.pop();
        }
  
+diff --git a/game/src/main/java/net/minecraft/client/gui/Hud.java b/game/src/main/java/net/minecraft/client/gui/Hud.java
+index f27ffa00..543b9a33 100644
+--- a/game/src/main/java/net/minecraft/client/gui/Hud.java
++++ b/game/src/main/java/net/minecraft/client/gui/Hud.java
+@@ -573,7 +573,7 @@ public class Hud {
+          graphics.blitSprite(
+             RenderPipelines.GUI_TEXTURED,
+             HOTBAR_SELECTION_SPRITE,
+-            screenCenter - 91 - 1 + player.getInventory().getSelectedSlot() * 20,
++            screenCenter - 91 - 1 + Classic.visibleSlot(player.getInventory().getSelectedSlot()) * 20,
+             graphics.guiHeight() - 22 - 1,
+             24,
+             23
+@@ -1243,10 +1243,12 @@ public class Hud {
+    }
+ 
+    public void setSubtitle(final Component subtitle) {
++      if(Classic.BetterTitle.on){if(subtitle!=null)getChat().addClientSystemMessage(subtitle);return;}
+       this.subtitle = subtitle;
+    }
+ 
+    public void setTitle(final Component title) {
++      if(Classic.BetterTitle.on){if(title!=null)getChat().addClientSystemMessage(title);return;}
+       this.title = title;
+       this.titleTime = this.titleFadeInTime + this.titleStayTime + this.titleFadeOutTime;
+    }
+diff --git a/game/src/main/java/net/minecraft/client/gui/components/ChatComponent.java b/game/src/main/java/net/minecraft/client/gui/components/ChatComponent.java
+index 4098f0a9..7a0c9f0b 100644
+--- a/game/src/main/java/net/minecraft/client/gui/components/ChatComponent.java
++++ b/game/src/main/java/net/minecraft/client/gui/components/ChatComponent.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.gui.components;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.Lists;
+ import com.mojang.blaze3d.platform.cursor.CursorTypes;
+@@ -262,7 +263,11 @@ public class ChatComponent {
+    private void addMessage(
+       final Component contents, final @Nullable MessageSignature signature, final GuiMessageSource source, final @Nullable GuiMessageTag tag
+    ) {
+-      GuiMessage message = new GuiMessage(this.minecraft.gui.hud.getGuiTicks(), contents, signature, source, tag);
++      Component local=contents;
++      if(Classic.AntiExploit.on&&contents.getString().length()>1024)local=Component.literal(contents.getString().substring(0,1024));
++      if(Classic.NameProtect.on)local=Component.literal(local.getString().replace(this.minecraft.getUser().getName(),"You"));
++      if(Classic.BetterChat.on)local=Component.literal("["+(this.minecraft.gui.hud.getGuiTicks()/20)+"s] ").append(local);
++      GuiMessage message = new GuiMessage(this.minecraft.gui.hud.getGuiTicks(), local, signature, source, tag);
+       if (this.visibleMessageFilter.test(message)) {
+          this.logChatMessage(message);
+          this.addMessageToDisplayQueue(message);
+diff --git a/game/src/main/java/net/minecraft/client/gui/components/EditBox.java b/game/src/main/java/net/minecraft/client/gui/components/EditBox.java
+index 24ff798a..c05fbb8b 100644
+--- a/game/src/main/java/net/minecraft/client/gui/components/EditBox.java
++++ b/game/src/main/java/net/minecraft/client/gui/components/EditBox.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.gui.components;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.mojang.blaze3d.platform.cursor.CursorTypes;
+ import java.util.ArrayList;
+@@ -411,6 +412,7 @@ public class EditBox extends AbstractWidget {
+          int color = this.isEditable ? this.textColor : this.textColorUneditable;
+          int relCursorPos = this.cursorPos - this.displayPos;
+          String displayed = this.font.plainSubstrByWidth(this.value.substring(this.displayPos), this.getInnerWidth());
++         if(Classic.TextFieldProtect.on)displayed="*".repeat(displayed.length());
+          boolean cursorOnScreen = relCursorPos >= 0 && relCursorPos <= displayed.length();
+          boolean showCursor = this.isFocused() && TextCursorUtils.isCursorVisible(Util.getMillis() - this.focusedTime) && cursorOnScreen;
+          int drawX = this.textX;
+@@ -487,6 +489,7 @@ public class EditBox extends AbstractWidget {
+    private void updateTextPosition() {
+       if (this.font != null) {
+          String displayed = this.font.plainSubstrByWidth(this.value.substring(this.displayPos), this.getInnerWidth());
++         if(Classic.TextFieldProtect.on)displayed="*".repeat(displayed.length());
+          this.textX = this.getX() + (this.isCentered() ? (this.getWidth() - this.font.width(displayed)) / 2 : (this.bordered ? 4 : 0));
+          this.textY = this.bordered ? this.getY() + (this.height - 8) / 2 : this.getY();
+       }
+diff --git a/game/src/main/java/net/minecraft/client/gui/components/PlayerTabOverlay.java b/game/src/main/java/net/minecraft/client/gui/components/PlayerTabOverlay.java
+index 8eb992b2..1616d6ec 100644
+--- a/game/src/main/java/net/minecraft/client/gui/components/PlayerTabOverlay.java
++++ b/game/src/main/java/net/minecraft/client/gui/components/PlayerTabOverlay.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.gui.components;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.mojang.authlib.GameProfile;
+ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+@@ -69,6 +70,7 @@ public class PlayerTabOverlay {
+    }
+ 
+    public Component getNameForDisplay(final PlayerInfo info) {
++      if(Classic.NameProtect.on&&info.getProfile().id().equals(this.minecraft.getUser().getProfileId()))return Component.literal("You");
+       return info.getTabListDisplayName() != null
+          ? this.decorateName(info, info.getTabListDisplayName().copy())
+          : this.decorateName(info, PlayerTeam.formatNameForTeam(info.getTeam(), Component.literal(info.getProfile().name())));
+@@ -217,7 +219,8 @@ public class PlayerTabOverlay {
+                }
+             }
+ 
+-            this.extractPingIcon(graphics, slotWidth, xo - (showHead ? 9 : 0), yo, info);
++            if(Classic.BetterTab.on)graphics.text(this.minecraft.font,Integer.toString(info.getLatency()),xo+slotWidth-23,yo,0xff67f5c6);
++            else this.extractPingIcon(graphics, slotWidth, xo - (showHead ? 9 : 0), yo, info);
+          }
+       }
+ 
 diff --git a/game/src/main/java/net/minecraft/client/gui/screens/TitleScreen.java b/game/src/main/java/net/minecraft/client/gui/screens/TitleScreen.java
 index 8fd77521..c83fed98 100644
 --- a/game/src/main/java/net/minecraft/client/gui/screens/TitleScreen.java
@@ -1063,23 +1405,162 @@ index 8fd77521..c83fed98 100644
              2, this.height - 20, ARGB.white(widgetFade));
           graphics.text(this.font, Component.translatableWithFallback("eagler.menu.rewrittenBy", "Rewritten by %s",
                    net.lax1dude.eaglercraft.v1_8.EaglercraftVersion.projectForkVendor),
+diff --git a/game/src/main/java/net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.java b/game/src/main/java/net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.java
+index a7cc518c..85cbaa83 100644
+--- a/game/src/main/java/net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.java
++++ b/game/src/main/java/net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.gui.screens.inventory;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.Sets;
+ import java.util.ArrayList;
+@@ -139,6 +140,9 @@ public abstract class AbstractContainerScreen<T extends AbstractContainerMenu> e
+    @Override
+    public boolean mouseScrolled(final double x, final double y, final double scrollX, final double scrollY) {
+       if (this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
++         if(Classic.ItemScroller.on&&scrollY>0&&this.menu.getCarried().isEmpty()){
++            this.slotClicked(this.hoveredSlot,this.hoveredSlot.index,0,ContainerInput.QUICK_MOVE);return true;
++         }
+          for (ItemSlotMouseAction itemMouseAction : this.itemSlotMouseActions) {
+             if (itemMouseAction.matches(this.hoveredSlot)
+                && itemMouseAction.onMouseScrolled(scrollX, scrollY, this.hoveredSlot.index, this.hoveredSlot.getItem())) {
+diff --git a/game/src/main/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java b/game/src/main/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java
+index e0d8ac54..237b1e3c 100644
+--- a/game/src/main/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java
++++ b/game/src/main/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.multiplayer;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.Lists;
+ import com.google.common.primitives.Shorts;
+@@ -165,7 +166,7 @@ public class MultiPlayerGameMode {
+             this.destroyBlock(pos);
+             return new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, direction, sequence);
+          });
+-         this.destroyDelay = 5;
++         this.destroyDelay = Classic.FastBreak.on?0:5;
+       } else if (!this.isDestroying || !this.sameDestroyTarget(pos)) {
+          if (this.isDestroying) {
+             if (SharedConstants.DEBUG_BLOCK_BREAK) {
+@@ -230,7 +231,7 @@ public class MultiPlayerGameMode {
+       }
+ 
+       if (this.minecraft.player.getAbilities().instabuild && this.minecraft.level.getWorldBorder().isWithinBounds(pos)) {
+-         this.destroyDelay = 5;
++         this.destroyDelay = Classic.FastBreak.on?0:5;
+          BlockState state = this.minecraft.level.getBlockState(pos);
+          this.minecraft.getTutorial().onDestroyBlock(this.minecraft.level, pos, state, 1.0F);
+          if (SharedConstants.DEBUG_BLOCK_BREAK) {
+@@ -280,7 +281,7 @@ public class MultiPlayerGameMode {
+             });
+             this.destroyProgress = 0.0F;
+             this.destroyTicks = 0.0F;
+-            this.destroyDelay = 5;
++            this.destroyDelay = Classic.FastBreak.on?0:5;
+          }
+ 
+          this.minecraft.level.destroyBlockProgress(this.minecraft.player.getId(), this.destroyBlockPos, this.getDestroyStage());
+@@ -433,7 +434,9 @@ public class MultiPlayerGameMode {
+ 				net.lax1dude.eaglercraft.v1_8.minecraft.EaglerClientPerf.ACTION_ATTACK);
+ 		  net.lax1dude.eaglercraft.v1_8.minecraft.EaglerClientPerf.attackSent(entity.getId());
+       this.connection.send(new ServerboundAttackPacket(entity.getId()));
++      boolean sprint=player.isSprinting();
+       player.attack(entity);
++      if(sprint&&Classic.KeepSprint.on)player.setSprinting(true);
+       player.resetAttackStrengthTicker();
+    }
+ 
+diff --git a/game/src/main/java/net/minecraft/client/particle/ParticleEngine.java b/game/src/main/java/net/minecraft/client/particle/ParticleEngine.java
+index 8225dad8..e9e58345 100644
+--- a/game/src/main/java/net/minecraft/client/particle/ParticleEngine.java
++++ b/game/src/main/java/net/minecraft/client/particle/ParticleEngine.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.particle;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.Lists;
+ import com.google.common.collect.Maps;
+@@ -49,6 +50,7 @@ public class ParticleEngine {
+    public @Nullable Particle createParticle(
+       final ParticleOptions options, final double x, final double y, final double z, final double xa, final double ya, final double za
+    ) {
++      if(Classic.PotionFX.on&&options.getType()==net.minecraft.core.particles.ParticleTypes.ENTITY_EFFECT)return null;
+       Particle particle = this.makeParticle(options, x, y, z, xa, ya, za);
+       if (particle != null) {
+          this.add(particle);
 diff --git a/game/src/main/java/net/minecraft/client/player/KeyboardInput.java b/game/src/main/java/net/minecraft/client/player/KeyboardInput.java
-index e27c6afb..b271e39a 100644
+index e27c6afb..88074439 100644
 --- a/game/src/main/java/net/minecraft/client/player/KeyboardInput.java
 +++ b/game/src/main/java/net/minecraft/client/player/KeyboardInput.java
-@@ -21,6 +21,7 @@ public class KeyboardInput extends ClientInput {
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.player;
++import net.minecraft.client.gui.Classic;
+ 
+ import net.minecraft.client.Options;
+ import net.minecraft.world.entity.player.Input;
+@@ -21,14 +22,15 @@ public class KeyboardInput extends ClientInput {
  
     @Override
     public void tick() {
 +      if(net.minecraft.client.gui.DebrisOverlay.camera!=null){ this.keyPresses=Input.EMPTY; this.moveVector=Vec2.ZERO; return; }
        this.keyPresses = new Input(
-          this.options.keyUp.isDown(),
-          this.options.keyDown.isDown(),
+-         this.options.keyUp.isDown(),
+-         this.options.keyDown.isDown(),
+-         this.options.keyLeft.isDown(),
+-         this.options.keyRight.isDown(),
+-         this.options.keyJump.isDown(),
+-         this.options.keyShift.isDown(),
+-         this.options.keySprint.isDown()
++         this.options.keyUp.carbonMovement(),
++         this.options.keyDown.carbonMovement(),
++         this.options.keyLeft.carbonMovement(),
++         this.options.keyRight.carbonMovement(),
++         this.options.keyJump.carbonMovement(),
++         this.options.keyShift.carbonMovement()||Classic.sneak(),
++         this.options.keySprint.carbonMovement()
+       );
+       float forwardImpulse = calculateImpulse(this.keyPresses.forward(), this.keyPresses.backward());
+       float leftImpulse = calculateImpulse(this.keyPresses.left(), this.keyPresses.right());
 diff --git a/game/src/main/java/net/minecraft/client/player/LocalPlayer.java b/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
-index e16c6c37..0a8c37f5 100644
+index e16c6c37..444f1857 100644
 --- a/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
 +++ b/game/src/main/java/net/minecraft/client/player/LocalPlayer.java
-@@ -824,7 +824,7 @@ public class LocalPlayer extends AbstractClientPlayer {
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.player;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.Lists;
+ import com.mojang.logging.LogUtils;
+@@ -573,7 +574,7 @@ public class LocalPlayer extends AbstractClientPlayer {
+    }
+ 
+    private boolean isSlowDueToUsingItem() {
+-      return this.isUsingItem() && !this.useItem.getOrDefault(DataComponents.USE_EFFECTS, UseEffects.DEFAULT).canSprint();
++      return !Classic.NoSlow.on && this.isUsingItem() && !this.useItem.getOrDefault(DataComponents.USE_EFFECTS, UseEffects.DEFAULT).canSprint();
+    }
+ 
+    private float itemUseSpeedMultiplier() {
+@@ -723,7 +724,7 @@ public class LocalPlayer extends AbstractClientPlayer {
+ 
+       Vec2 newInput = input.scale(0.98F);
+       if (this.isUsingItem() && !this.isPassenger()) {
+-         newInput = newInput.scale(this.itemUseSpeedMultiplier());
++         if(!Classic.NoSlow.on)newInput = newInput.scale(this.itemUseSpeedMultiplier());
+       }
+ 
+       if (this.isMovingSlowly()) {
+@@ -815,7 +816,7 @@ public class LocalPlayer extends AbstractClientPlayer {
+          this.sprintTriggerTime = 0;
+       }
+ 
+-      if (this.canStartSprinting()) {
++      if (!Classic.AntiHunger.on && this.canStartSprinting()) {
+          if (!hasForwardImpulse) {
+             if (this.sprintTriggerTime > 0) {
+                this.setSprinting(true);
+@@ -824,7 +825,7 @@ public class LocalPlayer extends AbstractClientPlayer {
              }
           }
  
@@ -1088,7 +1569,24 @@ index e16c6c37..0a8c37f5 100644
              this.setSprinting(true);
           }
        }
-@@ -1302,4 +1302,18 @@ public class LocalPlayer extends AbstractClientPlayer {
+@@ -1252,6 +1253,7 @@ public class LocalPlayer extends AbstractClientPlayer {
+    }
+ 
+    public HitResult raycastHitResult(final float a, final Entity cameraEntity) {
++      if(Classic.NoEntityInteract.on)return cameraEntity.pick(this.blockInteractionRange(),a,false);
+       ItemStack itemStack = this.getActiveItem();
+       AttackRange itemAttackRange = itemStack.get(DataComponents.ATTACK_RANGE);
+       double blockInteractionRange = this.blockInteractionRange();
+@@ -1286,7 +1288,7 @@ public class LocalPlayer extends AbstractClientPlayer {
+       Vec3 to = from.add(direction.x * maxDistance, direction.y * maxDistance, direction.z * maxDistance);
+       float overlap = 1.0F;
+       AABB box = cameraEntity.getBoundingBox().expandTowards(direction.scale(maxDistance)).inflate(1.0, 1.0, 1.0);
+-      EntityHitResult entityHitResult = ProjectileUtil.getEntityHitResult(cameraEntity, from, to, box, EntitySelector.CAN_BE_PICKED, maxDistanceSq);
++      EntityHitResult entityHitResult = ProjectileUtil.getEntityHitResult(cameraEntity, from, to, box, EntitySelector.CAN_BE_PICKED, maxDistanceSq, Classic.Hitbox.on?.24:0);
+       return entityHitResult != null && entityHitResult.getLocation().distanceToSqr(from) < blockDistanceSq
+          ? filterHitResult(entityHitResult, from, entityInteractionRange)
+          : filterHitResult(blockHitResult, from, blockInteractionRange);
+@@ -1302,4 +1304,31 @@ public class LocalPlayer extends AbstractClientPlayer {
           return hitResult;
        }
     }
@@ -1098,7 +1596,20 @@ index e16c6c37..0a8c37f5 100644
 +   @Override public boolean canStandOnFluid(net.minecraft.world.level.material.FluidState f){
 +      return super.canStandOnFluid(f)||net.minecraft.client.gui.DebrisOverlay.water&&!isShiftKeyDown()&&f.is(net.minecraft.tags.FluidTags.WATER);
 +   }
++   @Override public double blockInteractionRange(){return super.blockInteractionRange()+(Classic.Reach.on?2:0);}
++   @Override public float maxUpStep(){return Classic.Step.on?Math.max(1.1f,super.maxUpStep()):super.maxUpStep();}
++   @Override public void push(Entity other){if(!Classic.NoPush.on)super.push(other);}
++   @Override public void lerpMotion(Vec3 movement){super.lerpMotion(Classic.Velocity.on?movement.scale(.35):movement);}
++   @Override public float getDestroySpeed(net.minecraft.world.level.block.state.BlockState s){
++      float speed=super.getDestroySpeed(s);
++      if(Classic.NoSlowBreak.on){
++         if(!onGround())speed*=5;
++         if(isEyeInFluid(net.minecraft.tags.FluidTags.WATER))speed/=(float)Math.max(.01,getAttributeValue(Attributes.SUBMERGED_MINING_SPEED));
++      }
++      return speed;
++   }
 +   @Override public void travel(Vec3 input){
++      if(!net.minecraft.client.gui.DebrisOverlay.flight&&Classic.travel(this,input))return;
 +      if(!net.minecraft.client.gui.DebrisOverlay.flight||isPassenger()||isSpectator()){super.travel(input);return;}
 +      var opt=this.minecraft.options;
 +      double y=(opt.keyJump.isDown()?1:0)-(opt.keyShift.isDown()?1:0);
@@ -1107,11 +1618,108 @@ index e16c6c37..0a8c37f5 100644
 +      setDeltaMovement(Vec3.ZERO);fallDistance=0;
 +   }
  }
+diff --git a/game/src/main/java/net/minecraft/client/player/RemotePlayer.java b/game/src/main/java/net/minecraft/client/player/RemotePlayer.java
+index 4f39805b..4e97cdd4 100644
+--- a/game/src/main/java/net/minecraft/client/player/RemotePlayer.java
++++ b/game/src/main/java/net/minecraft/client/player/RemotePlayer.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.player;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.mojang.authlib.GameProfile;
+ import net.minecraft.client.multiplayer.ClientLevel;
+@@ -43,6 +44,7 @@ public class RemotePlayer extends AbstractClientPlayer {
+    public void aiStep() {
+       if (this.isInterpolating()) {
+          this.getInterpolation().interpolate();
++         if(Classic.NoInterpolation.on)for(int i=0;i<8&&this.getInterpolation().hasActiveInterpolation();i++)this.getInterpolation().interpolate();
+       }
+ 
+       if (this.lerpHeadSteps > 0) {
+diff --git a/game/src/main/java/net/minecraft/client/renderer/GameRenderer.java b/game/src/main/java/net/minecraft/client/renderer/GameRenderer.java
+index bef0cb58..874fb3cb 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/GameRenderer.java
++++ b/game/src/main/java/net/minecraft/client/renderer/GameRenderer.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.renderer;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.mojang.blaze3d.ProjectionType;
+ import com.mojang.blaze3d.buffers.GpuBufferSlice;
+@@ -355,6 +356,7 @@ public class GameRenderer implements AutoCloseable, TrackedWaypoint.Projector {
+    }
+ 
+    private void bobHurt(final CameraRenderState cameraState, final PoseStack poseStack) {
++      if(Classic.NoHurtCam.on)return;
+       if (cameraState.entityRenderState.isLiving) {
+          float hurt = cameraState.entityRenderState.hurtTime;
+          if (cameraState.entityRenderState.isDeadOrDying) {
+@@ -379,7 +381,7 @@ public class GameRenderer implements AutoCloseable, TrackedWaypoint.Projector {
+    private void bobView(final CameraRenderState cameraState, final PoseStack poseStack) {
+       if (cameraState.entityRenderState.isPlayer) {
+          float backwardsInterpolatedWalkDistance = cameraState.entityRenderState.backwardsInterpolatedWalkDistance;
+-         float bob = cameraState.entityRenderState.bob;
++         float bob = cameraState.entityRenderState.bob*(Classic.DankBobbing.on?3:1);
+          poseStack.translate(
+             Mth.sin(backwardsInterpolatedWalkDistance * (float) Math.PI) * bob * 0.5F,
+             -Math.abs(Mth.cos(backwardsInterpolatedWalkDistance * (float) Math.PI) * bob),
+diff --git a/game/src/main/java/net/minecraft/client/renderer/ItemInHandRenderer.java b/game/src/main/java/net/minecraft/client/renderer/ItemInHandRenderer.java
+index bb8f7fff..2dbb1f8a 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/ItemInHandRenderer.java
++++ b/game/src/main/java/net/minecraft/client/renderer/ItemInHandRenderer.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.renderer;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.annotations.VisibleForTesting;
+ import com.google.common.base.MoreObjects;
+@@ -347,7 +348,7 @@ public class ItemInHandRenderer {
+    public void submitHandsWithItems(
+       final float frameInterp, final PoseStack poseStack, final SubmitNodeCollector submitNodeCollector, final LocalPlayer player, final int lightCoords
+    ) {
+-      float attackValue = player.getAttackAnim(frameInterp);
++      float attackValue = Classic.NoSwing.on?0:player.getAttackAnim(frameInterp);
+       InteractionHand attackHand = (InteractionHand)MoreObjects.firstNonNull(player.swingingArm, InteractionHand.MAIN_HAND);
+       float xRot = player.getXRot(frameInterp);
+       ItemInHandRenderer.HandRenderSelection handRenderSelection = evaluateWhichHandsToRender(player);
+@@ -441,6 +442,8 @@ public class ItemInHandRenderer {
+          boolean isMainHand = hand == InteractionHand.MAIN_HAND;
+          HumanoidArm arm = isMainHand ? player.getMainArm() : player.getMainArm().getOpposite();
+          poseStack.pushPose();
++         if(Classic.Animations.on)poseStack.scale(.76f,.76f,.76f);
++         if(Classic.HandDerp.on)poseStack.mulPose(Axis.ZP.rotationDegrees(player.tickCount*14f));
+          if (itemStack.isEmpty()) {
+             if (isMainHand && !player.isInvisible()) {
+                this.renderPlayerArm(poseStack, submitNodeCollector, lightCoords, inverseArmHeight, attack, arm);
 diff --git a/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java b/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
-index 083098f6..eb89463e 100644
+index 083098f6..33447dd0 100644
 --- a/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
 +++ b/game/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java
-@@ -79,6 +79,7 @@ public class LightmapRenderStateExtractor {
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.renderer;
++import net.minecraft.client.gui.Classic;
+ 
+ import net.minecraft.client.Camera;
+ import net.minecraft.client.Minecraft;
+@@ -51,7 +52,7 @@ public class LightmapRenderStateExtractor {
+             profiler.push("lightmap");
+             Camera camera = this.renderer.mainCamera();
+             renderState.blockFactor = this.blockLightFlicker + 1.4F;
+-            renderState.blockLightTint = ARGB.vector3fFromRGB24(camera.attributeProbe().getValue(EnvironmentAttributes.BLOCK_LIGHT_TINT, partialTicks));
++            renderState.blockLightTint = Classic.CustomAmbience.on?ARGB.vector3fFromRGB24(0xffb561):ARGB.vector3fFromRGB24(camera.attributeProbe().getValue(EnvironmentAttributes.BLOCK_LIGHT_TINT, partialTicks));
+             renderState.skyFactor = camera.attributeProbe().getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, partialTicks);
+             renderState.skyLightColor = ARGB.vector3fFromRGB24(camera.attributeProbe().getValue(EnvironmentAttributes.SKY_LIGHT_COLOR, partialTicks));
+             EndFlashState endFlashState = level.endFlashState();
+@@ -64,7 +65,7 @@ public class LightmapRenderStateExtractor {
+                }
+             }
+ 
+-            renderState.ambientColor = ARGB.vector3fFromRGB24(camera.attributeProbe().getValue(EnvironmentAttributes.AMBIENT_LIGHT_COLOR, partialTicks));
++            renderState.ambientColor = Classic.CustomAmbience.on?ARGB.vector3fFromRGB24(0x465d91):ARGB.vector3fFromRGB24(camera.attributeProbe().getValue(EnvironmentAttributes.AMBIENT_LIGHT_COLOR, partialTicks));
+             float brightnessOption = this.minecraft.options.gamma().get().floatValue();
+             float darknessEffectScaleOption = this.minecraft.options.darknessEffectScale().get().floatValue();
+             float darknessEffectBrightnessModifier = player.getEffectBlendFactor(MobEffects.DARKNESS, partialTicks) * darknessEffectScaleOption;
+@@ -79,6 +80,7 @@ public class LightmapRenderStateExtractor {
                 renderState.nightVisionEffectIntensity = 0.0F;
              }
  
@@ -1156,6 +1764,53 @@ index 9c5b0bd8..95f6f889 100644
     }
  
     @Override
+diff --git a/game/src/main/java/net/minecraft/client/renderer/entity/LivingEntityRenderer.java b/game/src/main/java/net/minecraft/client/renderer/entity/LivingEntityRenderer.java
+index 2f98339f..05a7af37 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/entity/LivingEntityRenderer.java
++++ b/game/src/main/java/net/minecraft/client/renderer/entity/LivingEntityRenderer.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.renderer.entity;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.collect.Lists;
+ import com.mojang.blaze3d.vertex.PoseStack;
+@@ -279,7 +280,7 @@ public abstract class LivingEntityRenderer<T extends LivingEntity, S extends Liv
+       state.isAutoSpinAttack = entity.isAutoSpinAttack();
+       state.ticksSinceKineticHitFeedback = entity.getTicksSinceLastKineticHitFeedback(partialTicks);
+       state.hasRedOverlay = entity.hurtTime > 0 || entity.deathTime > 0;
+-      ItemStack headItem = entity.getItemBySlot(EquipmentSlot.HEAD);
++      ItemStack headItem = Classic.Hats.on&&entity==Minecraft.getInstance().player?entity.getMainHandItem():entity.getItemBySlot(EquipmentSlot.HEAD);
+       if (headItem.getItem() instanceof BlockItem blockItem && blockItem.getBlock() instanceof AbstractSkullBlock skullBlock) {
+          state.wornHeadType = skullBlock.getType();
+          state.wornHeadProfile = headItem.get(DataComponents.PROFILE);
+@@ -296,7 +297,7 @@ public abstract class LivingEntityRenderer<T extends LivingEntity, S extends Liv
+ 
+       state.deathTime = entity.deathTime > 0 ? entity.deathTime + partialTicks : 0.0F;
+       Minecraft minecraft = Minecraft.getInstance();
+-      state.isInvisibleToPlayer = state.isInvisible && entity.isInvisibleTo(minecraft.player);
++      state.isInvisibleToPlayer = !Classic.TrueSight.on && state.isInvisible && entity.isInvisibleTo(minecraft.player);
+    }
+ 
+    protected void extractNameTags(final T entity, final S state, final float partialTicks) {
+diff --git a/game/src/main/java/net/minecraft/client/renderer/entity/player/AvatarRenderer.java b/game/src/main/java/net/minecraft/client/renderer/entity/player/AvatarRenderer.java
+index f3a8baa5..8cdd963d 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/entity/player/AvatarRenderer.java
++++ b/game/src/main/java/net/minecraft/client/renderer/entity/player/AvatarRenderer.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.renderer.entity.player;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.mojang.blaze3d.vertex.PoseStack;
+ import com.mojang.math.Axis;
+@@ -179,6 +180,8 @@ public class AvatarRenderer<AvatarlikeEntity extends Avatar & ClientAvatarEntity
+       state.showLeftSleeve = entity.isModelPartShown(PlayerModelPart.LEFT_SLEEVE);
+       state.showRightSleeve = entity.isModelPartShown(PlayerModelPart.RIGHT_SLEEVE);
+       state.showCape = entity.isModelPartShown(PlayerModelPart.CAPE);
++      if(Classic.SkinDerp.on&&entity==net.minecraft.client.Minecraft.getInstance().player&&entity.tickCount%12<6)
++         state.showCape=state.showHat=state.showJacket=state.showLeftSleeve=state.showRightSleeve=state.showLeftPants=state.showRightPants=false;
+       this.extractFlightData(entity, state, partialTicks);
+       this.extractCapeState(entity, state, partialTicks);
+       state.parrotOnLeftShoulder = entity.getParrotVariantOnShoulder(true);
 diff --git a/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java b/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
 index e3da12bc..cb6719d8 100644
 --- a/game/src/main/java/net/minecraft/client/renderer/fog/FogRenderer.java
@@ -1177,6 +1832,43 @@ index e3da12bc..cb6719d8 100644
        return blockFogType == FogType.NONE ? FogType.ATMOSPHERIC : blockFogType;
     }
  
+diff --git a/game/src/main/java/net/minecraft/client/renderer/fog/environment/MobEffectFogEnvironment.java b/game/src/main/java/net/minecraft/client/renderer/fog/environment/MobEffectFogEnvironment.java
+index abffefbc..68e74f6b 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/fog/environment/MobEffectFogEnvironment.java
++++ b/game/src/main/java/net/minecraft/client/renderer/fog/environment/MobEffectFogEnvironment.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.renderer.fog.environment;
++import net.minecraft.client.gui.Classic;
+ 
+ import net.minecraft.core.Holder;
+ import net.minecraft.world.effect.MobEffect;
+@@ -22,6 +23,6 @@ public abstract class MobEffectFogEnvironment extends FogEnvironment {
+ 
+    @Override
+    public boolean isApplicable(final @Nullable FogType fogType, final Entity entity) {
+-      return entity instanceof LivingEntity livingEntity && livingEntity.hasEffect(this.getMobEffect());
++      return !Classic.AntiBlind.on && entity instanceof LivingEntity livingEntity && livingEntity.hasEffect(this.getMobEffect());
+    }
+ }
+diff --git a/game/src/main/java/net/minecraft/client/renderer/item/CuboidItemModelWrapper.java b/game/src/main/java/net/minecraft/client/renderer/item/CuboidItemModelWrapper.java
+index dc17d82e..a15f4b3f 100644
+--- a/game/src/main/java/net/minecraft/client/renderer/item/CuboidItemModelWrapper.java
++++ b/game/src/main/java/net/minecraft/client/renderer/item/CuboidItemModelWrapper.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.client.renderer.item;
++import net.minecraft.client.gui.Classic;
+ 
+ import com.google.common.base.Suppliers;
+ import com.mojang.math.Transformation;
+@@ -73,7 +74,7 @@ public class CuboidItemModelWrapper implements ItemModel {
+    ) {
+       output.appendModelIdentityElement(this);
+       ItemStackRenderState.LayerRenderState layer = output.newLayer();
+-      if (item.hasFoil()) {
++      if (item.hasFoil()||Classic.ItemChams.on&&displayContext.firstPerson()) {
+          ItemStackRenderState.FoilType foilType = hasSpecialAnimatedTexture(item)
+             ? ItemStackRenderState.FoilType.SPECIAL
+             : ItemStackRenderState.FoilType.STANDARD;
 diff --git a/game/src/main/java/net/minecraft/client/server/IntegratedServer.java b/game/src/main/java/net/minecraft/client/server/IntegratedServer.java
 index 86ed2c09..163f1fed 100644
 --- a/game/src/main/java/net/minecraft/client/server/IntegratedServer.java
@@ -1212,6 +1904,44 @@ index 86ed2c09..163f1fed 100644
           super.tickServer(haveTime);
  	         if (!net.lax1dude.eaglercraft.v1_8.minecraft.EaglerHosted.isActive()) {
  	            this.updateDistanceSettings();
+diff --git a/game/src/main/java/net/minecraft/world/entity/projectile/FishingHook.java b/game/src/main/java/net/minecraft/world/entity/projectile/FishingHook.java
+index 4ed176d1..45ced020 100644
+--- a/game/src/main/java/net/minecraft/world/entity/projectile/FishingHook.java
++++ b/game/src/main/java/net/minecraft/world/entity/projectile/FishingHook.java
+@@ -53,6 +53,7 @@ public class FishingHook extends Projectile {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private final RandomSource syncronizedRandom = RandomSource.create();
+    private boolean biting;
++   public boolean carbonBite(){return this.biting;}
+    private int outOfWaterTime;
+    private static final int MAX_OUT_OF_WATER_TIME = 10;
+    private static final EntityDataAccessor<Integer> DATA_HOOKED_ENTITY = SynchedEntityData.defineId(FishingHook.class, EntityDataSerializers.INT);
+diff --git a/game/src/main/java/net/minecraft/world/entity/projectile/ProjectileUtil.java b/game/src/main/java/net/minecraft/world/entity/projectile/ProjectileUtil.java
+index f407f667..439d80d3 100644
+--- a/game/src/main/java/net/minecraft/world/entity/projectile/ProjectileUtil.java
++++ b/game/src/main/java/net/minecraft/world/entity/projectile/ProjectileUtil.java
+@@ -108,6 +108,12 @@ public final class ProjectileUtil {
+ 
+    public static @Nullable EntityHitResult getEntityHitResult(
+       final Entity except, final Vec3 from, final Vec3 to, final AABB box, final Predicate<Entity> matching, final double maxValue
++   ) {
++      return getEntityHitResult(except,from,to,box,matching,maxValue,0.0);
++   }
++
++   public static @Nullable EntityHitResult getEntityHitResult(
++      final Entity except, final Vec3 from, final Vec3 to, final AABB box, final Predicate<Entity> matching, final double maxValue, final double extraRadius
+    ) {
+       Level level = except.level();
+       double nearest = maxValue;
+@@ -115,7 +121,7 @@ public final class ProjectileUtil {
+       Vec3 hoveredPos = null;
+ 
+       for (Entity entity : level.getEntities(except, box, matching)) {
+-         AABB bb = entity.getBoundingBox().inflate(entity.getPickRadius());
++         AABB bb = entity.getBoundingBox().inflate(entity.getPickRadius()+extraRadius);
+          Optional<Vec3> clipPoint = bb.clip(from, to);
+          if (bb.contains(from)) {
+             if (nearest >= 0.0 && entity.canBePickedFromInside()) {
 diff --git a/platform/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/ipc/IPCPacket20OptionsSnapshot.java b/platform/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/ipc/IPCPacket20OptionsSnapshot.java
 index 13b18e56..9790b741 100644
 --- a/platform/src/main/java/net/lax1dude/eaglercraft/v1_8/sp/ipc/IPCPacket20OptionsSnapshot.java
@@ -1250,9 +1980,10 @@ index 13b18e56..9790b741 100644
  
  }
 PATCH
+cp "$dest/../Classic.java" game/src/main/java/net/minecraft/client/gui/Classic.java
 git diff --check
 npm ci --ignore-scripts
-sed -i "s/<title>.*<\/title>/<title>CarbonClient v3.1 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
+sed -i "s/<title>.*<\/title>/<title>CarbonClient v4 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
 # The pinned source ships neither external audio archive. Keep the server,
 # remove the missing audio from the browser manifest and skip music export.
 sed -i '/{ url: "sounds\.epk/d' target_teavm_wasm_gc/src/web/index.html
