@@ -2,7 +2,7 @@
 
 The root and /index.html serve the CarbonClient launcher. The launcher tries once to open a new about:blank tab and starts the verified loader in that tab's own document. If automatic popups are blocked, use **Launch game** or **Play in this tab**. The /play route serves the original loader directly. Browser settings control whether a popup opens in a new tab or window.
 
-Deploy worker.mjs as the main module with launcher.mjs alongside it. Keep the existing GAME binding and cross-origin isolation headers. The launcher needs no game rebuild.
+Deploy worker.mjs as the main module with launcher.mjs and sounds.mjs alongside it. Keep the existing GAME binding and cross-origin isolation headers. The launcher needs no game rebuild.
 
 The production Worker is read-only. It uses the existing GAME KV binding. Only the Cloudflare account can publish. Never place a Cloudflare token in the repository or browser.
 
@@ -13,3 +13,8 @@ The production Worker is read-only. It uses the existing GAME KV binding. Only t
 5. Set `carbon:current` to the plain release ID, without quotes. This is the only change needed to activate a prepared version. Compare /play with pub9/index.html after propagation. Test the homepage with popups both enabled and blocked.
 
 For rollback set the same key to the prior release ID, or delete the key to serve the built-in v3 loader. Keep prior versions in KV for users still loading them. The code in worker.mjs needs to be installed only once per Worker implementation change. Gameplay edits still need a GitHub build.
+
+
+## Local sound import
+
+Open /sounds and choose an Eaglercraft 26.2 offline HTML or ZIP. You can also select sounds.epk together with assets.epk or sounds.json. Processing stays in the browser. The page reads EPK v2 archives and ZIP entries without running embedded scripts. It creates a resource pack from Ogg recordings referenced by the supplied event list. Missing events keep the default sounds. In CarbonClient use Options → Resource Packs → Import Pack, select the generated ZIP, move it to Selected and press Done. This changes audio for that browser only.

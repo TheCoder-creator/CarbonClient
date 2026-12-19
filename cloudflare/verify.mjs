@@ -33,6 +33,11 @@ async function same(name,dir){
  }
  assert.deepEqual(Buffer.from(await res.arrayBuffer()),read(dir,name==='play'?'index.html':name));
 }
+const soundTool=await request('sounds');
+assert.equal(soundTool.status,200);
+assert.match(soundTool.headers.get('Content-Security-Policy'),/default-src 'none'/);
+assert.match(await soundTool.text(),/Build a sound pack/);
+assert.equal((await request('sounds','POST')).status,405);
 await same('',backup);
 await same('a0f935bb80bd8bfe-0.bin',backup);
 active='ffffffffffffffff';await same('',backup);
