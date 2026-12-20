@@ -526,7 +526,7 @@ new file mode 100644
 index 00000000..b5a365a8
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,715 @@
+@@ -0,0 +1,725 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -868,16 +868,11 @@ index 00000000..b5a365a8
 +      private boolean bindMode;
 +      private Classic pending;
 +      private String help="";
-+      private void classics(){
-+         if(group<0){
-+            for(int i=0;i<Classic.groups.length;i++){
-+               int which=i;
-+               row(10+(i%2)*146,39+(i/2)*25,143,Classic.groups[i],false,0,()->group=which);
-+            }
-+            row(10,141,143,"Back",false,0,()->page=0);
-+            row(156,141,143,"All off",false,0,()->{for(Classic c:Classic.all)c.on=false;Classic.clear();});
-+            return;
-+         }
++      private int parent,first,last;
++      private void section(int start,int end){
++         parent=page;first=group=start;last=end;page=7;pending=null;bindMode=false;
++      }
++      private void controls(){
 +         for(int n=0;n<15&&group*15+n<Classic.all.length;n++){
 +            var c=Classic.all[group*15+n];
 +            String label=c.name()+(bindMode?" "+(pending==c?"?":c.key==0?"-":Character.toString((char)c.key)):"");
@@ -886,9 +881,10 @@ index 00000000..b5a365a8
 +               else if(c==Classic.Kick&&pending!=c){pending=c;notifyUser("Click Kick again to disconnect");}
 +               else{pending=null;c.toggle(minecraft);}});
 +         }
-+         row(10,146,95,"Groups",false,0,()->{group=-1;pending=null;});
++         row(10,146,95,"Back",false,0,()->{page=parent;pending=null;bindMode=false;});
 +         row(107,146,95,bindMode?"Bind A-Z":"Bind keys",bindMode,MINT,()->{pending=null;bindMode=!bindMode;});
-+         row(204,146,95,"Next   "+(group+1)+"/"+Classic.groups.length,false,0,()->{pending=null;group=(group+1)%Classic.groups.length;});
++         if(last>first)row(204,146,95,"Next   "+(group-first+1)+"/"+(last-first+1),false,0,()->{pending=null;group=group==last?first:group+1;});
++         else row(204,146,95,"All off",false,0,()->{for(Classic c:Classic.all)c.on=false;Classic.clear();});
 +      }
 +      private static final int MINT=0xFF63F5C4;
 +      Panel(){super(Component.literal("CarbonClient"));}
@@ -930,14 +926,14 @@ index 00000000..b5a365a8
 +      }
 +      protected void init(){
 +         left=width/2-155;top=height/2-99;
-+         if(page==7){classics();return;}
++         if(page==7){controls();return;}
 +         row(10,39,90,"X-ray",false,0,()->page=0);
 +         row(10,60,90,"Terrain",false,0,()->page=1);
 +         row(10,81,90,"Combat",false,0,()->page=2);
-+         row(10,102,90,"Utility",false,0,()->page=3);
-+         row(10,123,90,"Visual",false,0,()->page=4);
++         row(10,102,90,"Utility",false,0,()->page=8);
++         row(10,123,90,"Visual",false,0,()->page=9);
 +         row(10,144,90,"Keys",false,0,()->{binding=-1;page=5;});
-+         row(10,167,90,"Classic",false,0,()->{group=-1;page=7;bindMode=false;pending=null;});
++         row(10,167,90,"Movement",false,0,()->section(1,2));
 +         if(page==0){
 +            row(110,39,188,"X-ray",world!=null,MINT,()->toggle(minecraft));
 +            int i=0;
@@ -959,8 +955,21 @@ index 00000000..b5a365a8
 +         }else if(page==2){
 +            row(110,39,188,"Kill Aura",aura,MINT,()->aura=!aura);
 +            row(110,63,188,"Include players",players,0xFFFFB066,()->players=!players);
++            row(110,87,188,"Combat controls",false,0,()->section(0,0));
 +            mod(0,4,14,equip);mod(1,4,15,crystal);
 +
++         }else if(page==8){
++            row(110,39,188,"Quick settings",false,0,()->page=3);
++            row(110,63,188,"Items",false,0,()->section(3,3));
++            row(110,87,188,"Inventory",false,0,()->section(4,4));
++            row(110,111,188,"Building and ESP",false,0,()->section(5,5));
++            row(110,135,188,"Tools",false,0,()->section(9,9));
++         }else if(page==9){
++            row(110,39,188,"Display and atlas",false,0,()->page=4);
++            row(110,63,188,"Building and ESP",false,0,()->section(5,5));
++            row(110,87,188,"Effects",false,0,()->section(6,6));
++            row(110,111,188,"View and HUD",false,0,()->section(7,7));
++            row(110,135,188,"Appearance and chat",false,0,()->section(8,8));
 +         }else if(page==3){
 +            mod(0,0,10,autoSprint);mod(1,0,11,minecraft.options.toggleCrouch().get());
 +            mod(0,1,7,tool);mod(1,1,8,totem);
@@ -1020,14 +1029,15 @@ index 00000000..b5a365a8
 +         g.fill(l,t,l+310,t+2,MINT);
 +         g.fill(l,t+32,l+310,t+33,0xFF2B3646);
 +         g.text(font,"CarbonClient",l+11,t+13,MINT,false);
-+         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z","HUD",group<0?"CLASSIC":"CLASSIC / "+Classic.groups[group]}[page],l+110,t+13,0xFFEAF2FC,false);
++         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS  /  A-Z","HUD",Classic.groups[group],"UTILITY","VISUAL"}[page],l+110,t+13,0xFFEAF2FC,false);
 +         g.text(font,"v4",l+276,t+13,0xFF92A3BA,false);
-+         if(page!=7)g.fill(l+6,t+39+21*page,l+8,t+59+21*page,MINT);
++         int tab=page==8?3:page==9||page==6?4:page;
++         if(page!=7)g.fill(l+6,t+39+21*tab,l+8,t+59+21*tab,MINT);
 +         if(page==1){
 +            g.text(font,"Hidden lava still burns.",l+111,t+177,0xFFFFB066,false);
 +         }
 +         if(page==2){
-+            g.text(font,"Nearest visible enemy in reach.",l+111,t+99,0xFFA6BACD,false);
++
 +            g.text(font,"Use only where allowed.",l+111,t+113,0xFFA6BACD,false);
 +            g.text(font,"Crystals can hurt you too.",l+111,t+165,0xFFFFB066,false);
 +         }

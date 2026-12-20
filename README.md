@@ -1,6 +1,6 @@
 # CarbonClient 26.2
 
-Open the in-game menu with **Shift + 8** or the keypad asterisk. Choose **Classic** to browse the [control guide and 1.8 compatibility notes](CLASSIC.md). Press **X** for X-ray and **M** for the atlas.
+Open the in-game menu with **Shift + 8** or the keypad asterisk. See the [control guide and 1.8 compatibility notes](CLASSIC.md). Press **X** for X-ray and **M** for the atlas.
 
 The 26.2 build uses `build-debris.sh` and `Classic.java`. The original 1.8 download is separate.
 

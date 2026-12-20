@@ -1,8 +1,8 @@
 # CarbonClient v4 for Eaglercraft 26.2
 
-Press **Shift + 8** or **keypad \*** in a world. Choose **Classic** and a group. Hover a control for help. **Next** cycles through all ten groups. **Esc** closes the menu.
+Press **Shift + 8** or **keypad \*** in a world. Use **Combat → Combat controls**, **Movement**, **Utility** or **Visual**. Hover a control for help. **Next** switches between Movement and Travel. **Esc** closes the menu.
 
-To assign a shortcut, choose **Bind keys**, click a control, then press A–Z. Backspace clears it. Assigning a key removes its other Carbon binding, so avoid movement keys. Switch off binding mode before using the buttons. The Classic group list has **All off** for Classic controls. The original Carbon settings remain separate.
+To assign a shortcut, choose **Bind keys**, click a control, then press A–Z. Backspace clears it. Assigning a key removes its other Carbon binding, so avoid movement keys. Switch off binding mode before using the buttons. Single-section pages have **All off** for Additional controls. The original Carbon settings remain separate.
 
 Test in a disposable single-player world first. Some controls place or break blocks, use items, move inventory, or disconnect. On servers, use only permitted features. A server can reject local movement, reach, interaction and damage changes. Never rely on NoFall, AntiVoid, AutoPearl or AutoLeave to keep a character safe.
 
@@ -17,14 +17,14 @@ Test in a disposable single-player world first. Some controls place or break blo
 | Zoom, Fullbright, FreeCam | Visual. Freecam requires a local world |
 | StorageESP | Visual → HUD and storage → Chests |
 | XRay, BlockESP | X-ray and Terrain. The selector tracks up to eight nearby matching ore blocks |
-| Fucker | Classic → Inventory → BedBreaker, limited to beds |
+| Fucker | Utility → Inventory → BedBreaker, limited to beds |
 
 ## Differences from the 1.8 client
 
 The controls below are 26.2 implementations with fixed defaults. The original 1.8 configuration files and individual module settings do not import. A listed control describes the intended action. Individual gameplay behavior can depend on world rules, the selected item and the browser renderer.
 
 - **Clip, NoClip, Phase, ClickTp and Teleport** require a private creative world. **Timer** requires a private world. **EasyPearl**, **QuickPerspectiveSwap**, **Teleport** and **Clip** perform an action when selected. **Kick** is a multiplayer disconnect. Confirm it with a second click in the menu. A keyboard shortcut triggers it immediately.
-- **AutoConfig** remembers supported visual controls in browser storage. **AutoDisable** clears Classic effects on world changes. Gameplay automation defaults to off. Turning off an effect cannot undo blocks already placed or items already moved.
+- **AutoConfig** remembers supported visual controls in browser storage. **AutoDisable** clears optional effects on world changes. Gameplay automation defaults to off. Turning off an effect cannot undo blocks already placed or items already moved.
 - **NoFall** slows descent. **Criticals** uses a jump. **FastUse** shortens right-click repeat time. **AntiHunger** limits sprinting. **FlagCheck** reports a large position change without attributing the cause.
 - **InventoryCleaner** combines partial stacks. **InventoryTracker** shows your own item count changes. **ChestCleaner** moves common stone and dirt into a chest. **AutoDeposit** stores matching items from the backpack. **AutoCrafter** takes the output of a recipe you have arranged. Close a container to stop transfers.
 - **AutoBuild** extends a path. **Nuker** mines a small area around your aim while attack is held. **AutoFarm** replants with held seeds. **Notebot** taps nearby note blocks in survival. **Anchor** centers over a hole. **BlockBounce** works on ordinary landings.
@@ -37,7 +37,7 @@ The controls below are 26.2 implementations with fixed defaults. The original 1.
 - Server-specific or unfinished actions include AutoQueue, AutoShop, AutoChatGame, BookBot, Macros, Damage, GhostHand, MoreCarry, ProtectionZones, SleepWalker and VehicleOneHit.
 - Omitted network, exploit and spam features include AbortBreaking, AntiCheatDetect, Backtrack, Blink, Disabler, Dupe, PacketLogger, PacketMine, PingSpoof, ResetVL, ServerCrasher, Spammer, TickBase, TimerRange, TimeShift and TpAura.
 
-## Classic controls
+## Additional controls
 
 ### 1. Combat
 

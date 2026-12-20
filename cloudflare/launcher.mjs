@@ -1,6 +1,9 @@
 // Run the loader in the child's own JS context. It owns the fetches and the game,
 // so closing this page after launch won't interrupt a download.
 export function launcher(loader) {
+ const parts=loader.match(/const parts=(\[.*?\]);/)?.[1];
+ const size=Number(loader.match(/const bytes=new Uint8Array\((\d+)\)/)?.[1]);
+ const digest=loader.match(/digest!=='([a-f0-9]{64})'/)?.[1];
  const source=JSON.stringify(loader).replaceAll('<','\\u003c');
  return `<!doctype html>
 <html lang="en">
@@ -26,6 +29,10 @@ a:hover{color:#64f5c5}
 footer{color:#acc0c7;letter-spacing:.4px;justify-content:center;gap:clamp(14px,3.5vw,44px);flex-wrap:wrap}
 kbd{color:white;border:1px solid #3a5154;border-radius:4px;display:inline-block;text-align:center;width:24px;line-height:22px;background:#16242d;margin-right:7px}
 @media(max-width:460px){header,footer{font-size:10px}p{font-size:14px}kbd{margin-right:3px}}
+#download{display:flex;margin:16px auto 0;background:#132b2c;color:#80f6d2;border:1px solid #408879;box-shadow:none;font-size:15px;padding:13px 22px}
+#download:hover{background:#204543}
+#download:disabled{cursor:progress}
+#notice{display:block;font-size:13px;color:#bfd6da;margin-top:10px}
 </style>
 </head>
 <body>
@@ -34,11 +41,43 @@ kbd{color:white;border:1px solid #3a5154;border-radius:4px;display:inline-block;
 <main><h1>Carbon<span>Client</span></h1>
 <p id="status" role="status">Opening your game…</p>
 <button type="button" id="launch"><strong>Launch game</strong><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 15L15 3M3 3h12v12"/></svg></button>
+<button type="button" id="download">↓ Download HTML</button>
+<small id="notice" role="status">One offline file · ${(size/1048576).toFixed(1)} MiB</small>
 <a href="/play">Play in this tab</a>
 </main>
 <footer><div><kbd>*</kbd>Settings</div><div><kbd>X</kbd>X-ray</div><div><kbd>M</kbd>Atlas</div></footer>
 <script>
 const launch=document.querySelector('#launch'), statusLine=document.querySelector('#status');
+const download=document.getElementById('download'),notice=document.getElementById('notice');
+download.onclick=async()=>{
+ download.disabled=true;
+ try{
+  const parts=${parts}, bytes=new Uint8Array(${size});
+  let offset=0;
+  for(const part of parts){
+   notice.textContent='Downloading file '+(parts.indexOf(part)+1)+' of '+parts.length+'…';
+   const res=await fetch('/'+part);
+   if(!res.ok)throw Error();
+   const chunk=new Uint8Array(await res.arrayBuffer());
+   bytes.set(chunk,offset);
+   offset+=chunk.length;
+  }
+  notice.textContent='Verifying download…';
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  if(offset!==bytes.length||hash!=='${digest}')throw Error();
+  const a=document.createElement('a');
+  const url=URL.createObjectURL(new Blob([bytes],{type:'text/html;charset=utf-8'}));
+  a.href=url;
+  a.download='CarbonClient-26.2.html';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  notice.textContent='File verified. Check your browser downloads.';
+ }catch{
+  notice.textContent='Download failed. Please try again.';
+ }finally{download.disabled=false}
+};
 let game;
 function state(message,label){
  statusLine.textContent=message;
