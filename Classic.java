@@ -111,9 +111,54 @@ public enum Classic {
    NoClip("Free movement in private creative"), ClickTp("Middle-click to move in solo creative"),
    Teleport("Move to the aimed block in solo creative"), Phase("Pass obstacles walking in solo creative"),
    FastUse("Repeat right-click actions more quickly"), AntiExploit("Limit excessive text in incoming chat"),
-   AutoConfig("Remember visual toggles between worlds");
+   AutoConfig("Remember visual toggles between worlds"),
+   Triggerbot("Attack visible targets under your crosshair"),
+   HitSelect("Wait for target damage immunity to fade"),
+   HitFlick("Turn toward a nearby threat when hurt"),
+   WebAura("Place a held web at a nearby target"),
+   FakePlayer("Local practice target in solo creative"),
+   AutoExp("Use held XP bottles every five ticks"),
+   SmartOffhand("Shield or low-health totem from inventory"),
+   AutoClutch("Try placing a held block under a fall"),
+   AutoMine("Keep mining the block you started"),
+   HighwayBuilder("Build a three-wide road while moving"),
+   Blocker("Fill gaps around your feet"),
+   BlockBlocker("Cover adjacent obsidian with held blocks"),
+   AutoSneak("Keep crouch held"),
+   FastBow("Release a drawn bow at partial charge"),
+   KillEffect("Local burst when a tracked target dies"),
+   Glint("Add glint to item models"),
+   VisualRotations("Show player look directions"),
+   ChunkESP("Mark the borders of your chunk"),
+   SurroundESP("Show solid sides around other players"),
+   TimeChanger("Show daytime sky in the overworld"),
+   ChinaHat("Third-person conical hat outline"),
+   ViewModel("Shift the held item lower and right"),
+   FOV("Widen field of view by ten degrees"),
+   NoWeather("Hide rain and snow"),
+   Atmosphere("Violet sky tint"),
+   ESP2D("Draw player boxes in screen space"),
+   SkeletonESP("Simplified player stick figures"),
+   NoRender("Hide nonessential particles"),
+   CrystalTweaks("Smaller stationary crystals"),
+   Fog("Shorten render fog distance"),
+   InventoryHUD("Show backpack contents"),
+   TargetHUD("Show recent target health"),
+   Arraylist("List active module switches"),
+   BlockCounter("Count building blocks in inventory"),
+   Notifications("Show control changes"),
+   BreakProgress("Display mining progress"),
+   PopNotification("Show when someone uses a totem"),
+   PopChams("Outline totem users briefly"),
+   OldAnimations("Use a quicker swing animation"),
+   GlassHotbar("Translucent tinted hotbar"),
+   ModernStats("Health and food meter strips"),
+   SmoothChat("Animate incoming chat lines"),
+   Scoreboard("Hide the scoreboard sidebar"),
+   ClickGUISounds("Higher menu click tone"),
+   ShaderOutline("Outline living entities");
 
-   static final String[] groups={"Combat","Movement","Travel","Items","Inventory","Build + ESP","Effects","View + HUD","Extras","Tools"};
+   static final String[] groups={"Combat","Movement","Travel","Items","Inventory","Build + ESP","Effects","View + HUD","Extras","Tools","Actions","World","HUD"};
    static final Classic[] all=values();
    final String hint;
    public boolean on;
@@ -141,6 +186,7 @@ public enum Classic {
    private static final int MINT=0xff67f5c6, GOLD=0xffffc26b, RED=0xffff787e;
    private static int count=-1, change, changeTime;
    static void clear(){
+      dummy=null;focused=null;minePos=null;lastPop=lastDeath=-1;popUntil=flashUntil=lastUse=focusUntil=previousHurt=0;
       boolean reset=AutoDisable.on;
       for(var mod:all)if(mod!=AutoDisable&&mod!=AutoConfig&&(reset||!AutoConfig.on||!mod.visual()))mod.on=false;
       explored.clear();notes.clear();eyeStart=rayStart=rayDir=null;eyeId=-1;estimate="";
@@ -180,7 +226,7 @@ public enum Classic {
          return;
       }
       if(this==EasyPearl){if(mc.player!=null&&mc.gameMode!=null)pearl(mc,null);return;}
-      on=!on;
+      on=!on;if(Notifications.on)notice(name()+(on?" enabled":" disabled"));
       if(this==FreeLook)yaw=pitch=0;
       if(this==ChestStealer&&on)AutoDeposit.on=ChestCleaner.on=false;
       if((this==AutoDeposit||this==ChestCleaner)&&on)ChestStealer.on=false;
@@ -595,7 +641,7 @@ public enum Classic {
       if(AutoLeave.on&&!mc.isLocalServer()&&p.getHealth()<=4){
          AutoLeave.on=false;mc.disconnectFromWorld(Component.literal("CarbonClient: low health"));return;
       }
-      social(mc);effects(mc);extras(mc);
+      social(mc);effects(mc);extras(mc);practice(mc);
       ground=p.onGround();
       if(ground)lastSafe=p.blockPosition();
       if(p.isSpectator()||DebrisOverlay.camera!=null)return;
@@ -604,6 +650,8 @@ public enum Classic {
       if(Derp.on)p.setYRot(p.getYRot()+22);
       if(AntiHunger.on)p.setSprinting(false);
       if(p.isPassenger())ride(mc);
+      if(FastBow.on&&p.isUsingItem()&&p.getUseItem().is(Items.BOW)&&p.getTicksUsingItem()>=13)mc.gameMode.releaseUsingItem(p);
+      if(!p.isUsingItem())assists(mc,players);
       items(mc);combat(mc,players);
       if(!p.isUsingItem())build(mc);
    }
@@ -628,6 +676,7 @@ public enum Classic {
    static void hud(Minecraft mc,GuiGraphicsExtractor g){
       var p=mc.player;if(mc.level==null||mc.gui.hud.isHidden())return;
       int cx=g.guiWidth()/2,cy=g.guiHeight()/2;
+      overlay(mc,g);
       if(StrongholdFinder.on)g.centeredText(mc.font,estimate.isEmpty()?"Throw an eye of ender":estimate,cx,35,MINT);
       if(Tracking.on&&mc.hitResult!=null)dot(mc,g,mc.hitResult.getLocation(),RED);
       if(Crosshair.on)for(int i:new int[]{-1,1}){
@@ -702,6 +751,164 @@ public enum Classic {
             }
          }else if(ItemTags.on&&e instanceof ItemEntity item)label(mc,g,e.position().add(0,.45,0),item.getItem().getHoverName().getString()+" x"+item.getItem().getCount(),GOLD);
          else if(TNTTimer.on&&e instanceof PrimedTnt tnt)label(mc,g,e.position().add(0,1.2,0),tnt.getFuse()/20.0+"s",RED);
+      }
+   }
+   private static int lastPop=-1,popUntil,lastDeath=-1,lastUse,previousHurt,flashUntil;
+   private static String alert="";
+   private static LivingEntity focused;
+   private static int focusUntil;
+   private static BlockPos minePos;
+   private static int dummyId=-135799;
+   private static net.minecraft.client.player.RemotePlayer dummy;
+   public static void popped(Entity e){
+      if(!PopChams.on&&!PopNotification.on)return;
+      lastPop=e.getId();popUntil=tick+50;
+      if(PopNotification.on)notice(e.getName().getString()+" used a totem");
+   }
+   public static boolean glowing(Entity e){
+      return PopChams.on&&lastPop==e.getId()&&tick<popUntil||
+         ShaderOutline.on&&e instanceof LivingEntity&&e!=Minecraft.getInstance().player;
+   }
+   static void notice(String s){alert=s;flashUntil=tick+45;}
+   private static void practice(Minecraft mc){
+      var p=mc.player;
+      if(dummy!=null&&(!FakePlayer.on||!solo(mc)||dummy.isRemoved())){
+         if(mc.level.getEntity(dummyId)==dummy)mc.level.removeEntity(dummyId,Entity.RemovalReason.DISCARDED);
+         dummy=null;
+      }
+      if(FakePlayer.on&&dummy==null&&solo(mc)&&mc.level.getEntity(dummyId)==null){
+         dummy=new net.minecraft.client.player.RemotePlayer(mc.level,new com.mojang.authlib.GameProfile(new UUID(45,29),"Practice"));
+         dummy.setId(dummyId);
+         dummy.snapTo(p.position().add(p.getDirection().getUnitVec3().scale(2)),p.getYRot()+180,0);
+         mc.level.addEntity(dummy);
+      }
+   }
+   public static boolean skipAttack(Entity e){
+      if(e==dummy){
+         if(dummy!=null){dummy.hurtTime=10;dummy.setHealth(dummy.getHealth()<=2?20:dummy.getHealth()-2);}
+         return true;
+      }
+      return HitSelect.on&&e instanceof LivingEntity living&&living.hurtTime>5;
+   }
+   private static void assists(Minecraft mc,boolean players){
+      var p=mc.player;var w=mc.level;var held=p.getMainHandItem();
+      if(mc.hitResult instanceof EntityHitResult hit&&hit.getEntity() instanceof LivingEntity living){
+         focused=living;focusUntil=tick+45;
+         if(Triggerbot.on&&living!=dummy&&valid(mc,living)&&living.isAlive()&&!p.isAlliedTo(living)
+            &&(living instanceof Enemy||players&&living instanceof Player q&&!q.isCreative())
+            &&p.getAttackStrengthScale(0)>=1&&p.hasLineOfSight(living)&&p.isWithinEntityInteractionRange(living,0)&&!mc.options.keyAttack.isDown()&&ready(p)){
+            mc.gameMode.attack(p,living);p.swing(MAIN);
+         }
+      }
+      if(KillEffect.on&&focused!=null&&focused.isDeadOrDying()&&lastDeath!=focused.getId()&&tick<focusUntil){
+         lastDeath=focused.getId();var v=focused.position();w.addParticle(ParticleTypes.EXPLOSION,v.x,v.y+.5,v.z,0,0,0);
+      }
+      if(HitFlick.on&&p.hurtTime>previousHurt){
+         var e=target(mc,players,5);if(e!=null)aim(p,e.getEyePosition());
+      }
+      previousHurt=p.hurtTime;
+      if(SmartOffhand.on&&tick%10==0&&p.containerMenu==p.inventoryMenu&&p.inventoryMenu.getCarried().isEmpty()){
+         boolean low=p.getHealth()<=10;
+         var off=p.getOffhandItem();
+         if(off.isEmpty()||low&&off.is(Items.SHIELD)){
+            for(int i=0;i<36;i++)if(p.getInventory().getItem(i).is(low?Items.TOTEM_OF_UNDYING:Items.SHIELD)){
+               click(mc,i<9?36+i:i,40,ContainerInput.SWAP);break;
+            }
+         }
+      }
+      if(AutoMine.on&&mc.options.keyAttack.isDown()&&mc.hitResult instanceof BlockHitResult h&&h.getType()==HitResult.Type.BLOCK)minePos=h.getBlockPos();
+      if(AutoMine.on&&minePos!=null&&!mc.options.keyAttack.isDown()){
+         if(w.getBlockState(minePos).isAir()||Vec3.atCenterOf(minePos).distanceTo(p.getEyePosition())>p.blockInteractionRange())minePos=null;
+         else{if(!mc.gameMode.isDestroying())mc.gameMode.startDestroyBlock(minePos,Direction.UP);
+            else mc.gameMode.continueDestroyBlock(minePos,Direction.UP);p.swing(MAIN);}
+      }
+      if(!AutoMine.on)minePos=null;
+      if(tick<lastUse||mc.options.keyUse.isDown())return;
+      if(AutoExp.on&&held.is(Items.EXPERIENCE_BOTTLE)){mc.gameMode.useItem(p,MAIN);lastUse=tick+5;return;}
+      if(! (held.getItem() instanceof BlockItem))return;
+      var b=p.blockPosition();
+      if(AutoClutch.on&&p.fallDistance>2&&place(mc,b.below())){lastUse=tick+3;return;}
+      if(WebAura.on&&held.is(Items.COBWEB)){
+         var e=target(mc,players,4);if(e!=null&&place(mc,e.blockPosition())){lastUse=tick+6;return;}
+      }
+      if(Blocker.on||BlockBlocker.on)for(var d:Direction.Plane.HORIZONTAL){
+         var base=b.relative(d);
+         if(Blocker.on&&w.getBlockState(base).isAir()&&place(mc,base)){lastUse=tick+4;return;}
+         if(BlockBlocker.on&&w.getBlockState(base).is(Blocks.OBSIDIAN)&&place(mc,base.above())){lastUse=tick+4;return;}
+      }
+      if(HighwayBuilder.on&&mc.options.keyUp.isDown()&&p.onGround()){
+         var f=p.getDirection();var center=b.below().relative(f);
+         for(int j:new int[]{0,-1,1})if(place(mc,center.relative(f.getClockWise(),j))){lastUse=tick+3;return;}
+      }
+   }
+   private static void segment(GuiGraphicsExtractor g,int x,int y,int u,int v,int color){
+      int n=Math.min(120,Math.max(Math.abs(x-u),Math.abs(y-v)));
+      for(int i=0;i<n;i++){int a=x+(u-x)*i/n,b=y+(v-y)*i/n;g.fill(a,b,a+1,b+1,color);}
+   }
+   private static void overlay(Minecraft mc,GuiGraphicsExtractor g){
+      var p=mc.player;int width=g.guiWidth(),height=g.guiHeight(),cx=width/2;
+      if(tick<flashUntil)g.centeredText(mc.font,alert,cx,20,MINT);
+      if(BlockCounter.on){
+         int blocks=0;for(int i=0;i<36;i++){var item=p.getInventory().getItem(i);if(item.getItem() instanceof BlockItem)blocks+=item.getCount();}
+         g.text(mc.font,blocks+" blocks",6,height-32,MINT);
+      }
+      if(BreakProgress.on&&mc.gameMode!=null&&mc.gameMode.isDestroying()){
+         int percent=10*Math.max(0,mc.gameMode.getDestroyStage());
+         g.fill(cx-40,height/2+15,cx+40,height/2+18,0xcc101923);g.fill(cx-40,height/2+15,cx-40+percent*8/10,height/2+18,MINT);
+         g.centeredText(mc.font,percent+"%",cx,height/2+21,MINT);
+      }
+      if(InventoryHUD.on){
+         int y=height-117;g.fill(4,y-2,152,y+50,0xbc101925);
+         for(int i=0;i<27;i++){
+            int x=6+i%9*16,t=y+i/9*16;var item=p.getInventory().getItem(i+9);
+            if(!item.isEmpty()){g.item(item,x,t);g.itemDecorations(mc.font,item,x,t);}
+         }
+      }
+      if(TargetHUD.on&&focused!=null&&tick<focusUntil&&focused.isAlive()){
+         int x=cx+12,y=height/2+32;
+         g.fill(x,y,x+112,y+23,0xd8101924);
+         g.text(mc.font,mc.font.plainSubstrByWidth(focused.getName().getString(),80),x+4,y+4,MINT);
+         g.text(mc.font,""+(int)Math.ceil(focused.getHealth()),x+90,y+4,GOLD);
+         g.fill(x+4,y+16,x+4+(int)(104*focused.getHealth()/Math.max(1,focused.getMaxHealth())),y+19,MINT);
+      }
+      if(Arraylist.on){
+         int y=Radar.on?94:18;
+         for(var m:all)if(m.on&&m!=Arraylist){
+            String s=m.name();int x=width-mc.font.width(s)-8;
+            g.fill(x-4,y-2,width-3,y+9,0xc2111b26);g.fill(width-4,y-2,width-2,y+9,MINT);
+            g.text(mc.font,s,x,y,MINT);y+=12;if(y>height-40)break;
+         }
+      }
+      if(ModernStats.on){
+         int y=height-55;g.fill(cx-92,y,cx+92,y+4,0xbf101721);
+         g.fill(cx-91,y+1,cx-91+(int)(89*p.getHealth()/Math.max(1,p.getMaxHealth())),y+3,RED);
+         g.fill(cx+91-p.getFoodData().getFoodLevel()*89/20,y+1,cx+91,y+3,GOLD);
+      }
+      if(ChunkESP.on){
+         var c=p.chunkPosition();double x=c.getMinBlockX(),z=c.getMinBlockZ(),y=p.getY()+.1;
+         for(int i=0;i<=32;i++)for(int j:new int[]{0,16}){
+            dot(mc,g,new Vec3(x+i*.5,y,z+j),MINT);dot(mc,g,new Vec3(x+j,y,z+i*.5),MINT);
+         }
+      }
+      if(ChinaHat.on&& !mc.options.getCameraType().isFirstPerson()){
+         for(int i=0;i<32;i++)dot(mc,g,p.getEyePosition().add(.48*Math.sin(i*.19635),.32,.48*Math.cos(i*.19635)),GOLD);
+      }
+      if(!ESP2D.on&&!SkeletonESP.on&&!SurroundESP.on&&!VisualRotations.on)return;
+      int n=0;
+      for(var e:mc.level.players()){
+         if(e==p||n++>=24)continue;
+         var a=project(mc,g,e.position());
+         var b=project(mc,g,e.position().add(0,e.getBbHeight(),0));if(a==null||b==null)continue;
+         int h=a[1]-b[1],x=b[0],y=b[1],w=Math.max(2,h/5);if(h<4)continue;
+         if(ESP2D.on)g.outline(x-w,y,2*w,h,MINT);
+         if(SkeletonESP.on){
+            segment(g,x,y,x,y+h*2/3,GOLD);segment(g,x-w,y+h/3,x+w,y+h/3,GOLD);
+            for(int side:new int[]{-1,1})segment(g,x,y+h*2/3,x+side*w,a[1],GOLD);
+         }
+         if(VisualRotations.on){var end=project(mc,g,e.getEyePosition().add(e.getLookAngle().scale(2)));if(end!=null)segment(g,x,y,end[0],end[1],RED);}
+         if(SurroundESP.on)for(var dir:Direction.Plane.HORIZONTAL){
+            var pos=e.blockPosition().relative(dir);dot(mc,g,Vec3.atCenterOf(pos),mc.level.getBlockState(pos).isSolid()?MINT:RED);
+         }
       }
    }
 }

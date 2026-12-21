@@ -1,8 +1,6 @@
-# CarbonClient v4 for Eaglercraft 26.2
+# CarbonClient v5 for Eaglercraft 26.2
 
-Press **Shift + 8** or **keypad \*** in a world. Use **Combat → Combat controls**, **Movement**, **Utility** or **Visual**. Hover a control for help. **Next** switches between Movement and Travel. **Esc** closes the menu.
-
-To assign a shortcut, choose **Bind keys**, click a control, then press A–Z. Backspace clears it. Assigning a key removes its other Carbon binding, so avoid movement keys. Switch off binding mode before using the buttons. Single-section pages have **All off** for Additional controls. The original Carbon settings remain separate.
+Open **Shift + 8** or **keypad asterisk**. Select a category to see all its controls. Scroll or choose Up and Down. In Keys select a control, then press A–Z to assign a shortcut or Backspace to remove it. Esc closes the menu. The lists below group related controls for reference.
 
 Test in a disposable single-player world first. Some controls place or break blocks, use items, move inventory, or disconnect. On servers, use only permitted features. A server can reject local movement, reach, interaction and damage changes. Never rely on NoFall, AntiVoid, AutoPearl or AutoLeave to keep a character safe.
 
@@ -10,14 +8,14 @@ Test in a disposable single-player world first. Some controls place or break blo
 
 | 1.8 name | 26.2 control |
 |---|---|
-| ClickGUI | Shift + 8 or keypad * |
+| ClickGUI | Shift + 8 or keypad asterisk |
 | KillAura | Combat → Kill Aura. Include players also affects Classic target selection |
-| Fly, Sprint, Sneak, SafeWalk, AutoTool | Utility |
-| LiquidWalk, Scaffold | Utility → Jesus, Bridger |
+| Fly, Sprint, Sneak, SafeWalk | Movement |
+| LiquidWalk, Scaffold | Movement → Jesus, Bridger |
 | Zoom, Fullbright, FreeCam | Visual. Freecam requires a local world |
-| StorageESP | Visual → HUD and storage → Chests |
+| StorageESP | Visual → Chests |
 | XRay, BlockESP | X-ray and Terrain. The selector tracks up to eight nearby matching ore blocks |
-| Fucker | Utility → Inventory → BedBreaker, limited to beds |
+| Legacy bed breaker | Utility → BedBreaker, limited to beds |
 
 ## Differences from the 1.8 client
 
@@ -238,3 +236,55 @@ The controls below are 26.2 implementations with fixed defaults. The original 1.
 | FastUse | Repeat right-click actions more quickly |
 | AntiExploit | Limit excessive text in incoming chat |
 | AutoConfig | Remember visual toggles between worlds |
+
+## New in v5
+
+These are adaptations for 26.2. Server rules still apply. FakePlayer requires private creative mode. Building and inventory actions can use items.
+
+| Control | Action |
+|---|---|
+| Triggerbot | Attack visible targets under your crosshair |
+| HitSelect | Wait for target damage immunity to fade |
+| HitFlick | Turn toward a nearby threat when hurt |
+| WebAura | Place a held web at a nearby target |
+| FakePlayer | Local practice target in solo creative |
+| AutoExp | Use held XP bottles every five ticks |
+| SmartOffhand | Shield or low-health totem from inventory |
+| AutoClutch | Try placing a held block under a fall |
+| AutoMine | Keep mining the block you started |
+| HighwayBuilder | Build a three-wide road while moving |
+| Blocker | Fill gaps around your feet |
+| BlockBlocker | Cover adjacent obsidian with held blocks |
+| AutoSneak | Keep crouch held |
+| FastBow | Release a drawn bow at partial charge |
+| KillEffect | Local burst when a tracked target dies |
+| Glint | Add glint to item models |
+| VisualRotations | Show player look directions |
+| ChunkESP | Mark the borders of your chunk |
+| SurroundESP | Show solid sides around other players |
+| TimeChanger | Show daytime sky in the overworld |
+| ChinaHat | Third-person conical hat outline |
+| ViewModel | Shift the held item lower and right |
+| FOV | Widen field of view by ten degrees |
+| NoWeather | Hide rain and snow |
+| Atmosphere | Violet sky tint |
+| ESP2D | Draw player boxes in screen space |
+| SkeletonESP | Simplified player stick figures |
+| NoRender | Hide nonessential particles |
+| CrystalTweaks | Smaller stationary crystals |
+| Fog | Shorten render fog distance |
+| InventoryHUD | Show backpack contents |
+| TargetHUD | Show recent target health |
+| Arraylist | List active module switches |
+| BlockCounter | Count building blocks in inventory |
+| Notifications | Show control changes |
+| BreakProgress | Display mining progress |
+| PopNotification | Show when someone uses a totem |
+| PopChams | Outline totem users briefly |
+| OldAnimations | Use a quicker swing animation |
+| GlassHotbar | Translucent tinted hotbar |
+| ModernStats | Health and food meter strips |
+| SmoothChat | Animate incoming chat lines |
+| Scoreboard | Hide the scoreboard sidebar |
+| ClickGUISounds | Higher menu click tone |
+| ShaderOutline | Outline living entities |

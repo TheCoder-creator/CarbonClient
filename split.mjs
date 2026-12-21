@@ -1,6 +1,19 @@
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-const file=fs.readFileSync(process.argv[2]);
+const style=`#carbon-splash{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,#163c3a 0%,#0b1a23 43%,#060b13 90%);color:#f3fafc;font:700 clamp(36px,8vw,92px)/1 system-ui;letter-spacing:-.055em}
+#carbon-splash:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#68ffd80a 1px,transparent 1px),linear-gradient(#68ffd80a 1px,transparent 1px);background-size:48px 48px;mask-image:linear-gradient(transparent,#000)}
+#carbon-splash strong{position:relative;font-weight:800}
+#carbon-splash span{color:#64f6c5}
+#carbon-splash small{position:absolute;left:clamp(16px,3vw,40px);bottom:clamp(16px,4vh,36px);font:500 clamp(12px,1.4vw,17px) system-ui;color:#d5e9ed;letter-spacing:.02em}
+#carbon-splash strong:after{content:"";position:absolute;left:15%;top:135%;width:70%;height:3px;background:linear-gradient(90deg,transparent,#65f5c3,transparent);background-size:200% 100%;animation:carbon-flow 2s linear infinite}
+@keyframes carbon-flow{to{background-position:200% 0}}
+@media(prefers-reduced-motion:reduce){#carbon-splash strong:after{animation:none}}`;
+const splash=`<div id="carbon-splash"><strong>Carbon<span>Client</span></strong><small>Powered by Horizensearch</small></div>`;
+const source=fs.readFileSync(process.argv[2]);
+const start=source.lastIndexOf(Buffer.from('<body '));
+if(start<0)throw Error('Missing game body');
+const pos=source.indexOf(62,start)+1;
+const file=Buffer.concat([source.subarray(0,pos),Buffer.from(`<style>${style}</style>${splash}<script>setTimeout(()=>document.getElementById('carbon-splash')?.remove(),3000)</script>`),source.subarray(pos)]);
 if (!file.length) throw Error('Empty build');
 const hash=createHash('sha256').update(file).digest('hex');
 const dir='dist/';
@@ -14,17 +27,11 @@ for(let start=0;start<file.length;start+=size){
 }
 fs.writeFileSync(dir+'_headers','/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: credentialless\n  X-Content-Type-Options: nosniff\n');
 fs.writeFileSync(dir+'index.html',`<!doctype html>
-<meta charset="utf-8"><title>CarbonClient v4 · 26.2</title>
-<style>
-*{box-sizing:border-box}body{margin:0;color:#e7edf4;font:16px system-ui;background:radial-gradient(ellipse at top,#173532,transparent 60%),#0b1019;display:grid;place-items:center;min-height:100vh}
-main{width:min(88vw,430px)}h1{font-size:42px;letter-spacing:-2px;margin:18px 0 34px}span,b{color:#63f5c4}
-b{font:600 12px monospace;letter-spacing:2px}progress{display:block;accent-color:#63f5c4;width:100%;height:10px}p{font-size:14px;color:#a9b8ca}kbd{color:#fff;background:#243141;padding:3px 6px;border-radius:4px}
-</style>
-<body><main><b>V4 &nbsp; / &nbsp; 26.2 &nbsp; / &nbsp; WEB EDITION</b>
-<h1>Carbon<span>Client</span></h1>
-<progress id="bar"></progress><p id="status">Loading client…</p>
-<p style="margin-top:45px"><kbd>*</kbd> Settings &nbsp; <kbd>X</kbd> X-ray &nbsp; <kbd>M</kbd> Atlas</p>
-<p>Use only on servers that allow these features.</p></main>
+<meta charset="utf-8"><title>CarbonClient v5 · 26.2</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>${style}
+body{margin:0;background:#060b13}#status{position:absolute;top:68%;font:14px system-ui;color:#bad3da;letter-spacing:.02em;text-align:center}progress{display:none}</style>
+<body>${splash.replace('</div>','<progress id="bar"></progress><p id="status">Loading client…</p></div>')}
 <script>
 (async()=>{
  const bar=document.querySelector('#bar'),msg=document.querySelector('#status');
