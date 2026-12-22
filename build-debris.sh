@@ -272,7 +272,11 @@ index a6a9f3bb..1f623bbc 100644
  
  import com.mojang.blaze3d.Blaze3D;
  import com.mojang.blaze3d.platform.InputConstants;
-@@ -443,7 +444,7 @@ public class MouseHandler {
+@@ -66,2 +67,3 @@
+    private void onButton(final long handle, final MouseButtonInfo rawButtonInfo, final @MouseButtonInfo.Action int action) {
++      if(action==1&&rawButtonInfo.button()==0&&minecraft.gui.screen()==null)net.minecraft.client.gui.DebrisOverlay.clicked();
+       Window window = this.minecraft.getWindow();
+@@ -443,7 +445,7 @@ public class MouseHandler {
        double sens = sensitivityMod * 8.0;
        double xo;
        double yo;
@@ -281,7 +285,7 @@ index a6a9f3bb..1f623bbc 100644
           double dx = this.smoothTurnX.getNewDeltaValue(this.accumulatedDX * sens, mousea * sens);
           double dy = this.smoothTurnY.getNewDeltaValue(this.accumulatedDY * sens, mousea * sens);
           xo = dx;
-@@ -462,6 +463,10 @@ public class MouseHandler {
+@@ -462,6 +464,10 @@ public class MouseHandler {
  
        this.minecraft.getTutorial().onMouse(xo, yo);
        if (this.minecraft.player != null) {
@@ -297,7 +301,7 @@ new file mode 100644
 index 00000000..7f9b6d10
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,427 @@
 +package net.minecraft.client.gui;
 +
 +import java.util.*;
@@ -326,7 +330,7 @@ index 00000000..7f9b6d10
 +   boolean banners=true,deaths=true;
 +   int count(){return pins.size();}
 +   private static long id(int x,int z){return ((long)x<<32) ^ (z&0xffffffffL);}
-+   private String tileKey(long key){return scope+".t."+Long.toHexString(key);}
++   private String tileKey(long key){return scope+(cave?".c.t.":".t.")+Long.toHexString(key);}
 +   private byte[] load(String key){
 +      try{return EagRuntime.getStorage(key);}catch(Exception e){storageError=true;return null;}
 +   }
@@ -336,12 +340,78 @@ index 00000000..7f9b6d10
 +         if(!Arrays.equals(load(name),value))storageError=true;
 +      }catch(Exception e){storageError=true;}
 +   }
++   private final Map<Long,Byte> catalog=new LinkedHashMap<>();
++   private boolean cave;
++   private int sweep=-1,originX,originZ,radius;
++   private void index(){
++      byte[] arr=new byte[catalog.size()*9];int j=0;
++      for(var e:catalog.entrySet()){long v=e.getKey();for(int i=0;i<8;i++)arr[j++]=(byte)(v>>>(i*8));arr[j++]=e.getValue();}
++      store(scope+(cave?".c.index":".index"),arr);
++   }
++   private void restoreIndex(){
++      catalog.clear();byte[] arr=load(scope+(cave?".c.index":".index"));
++      if(arr==null)return;
++      for(int j=0;j+8<arr.length;){long v=0;for(int i=0;i<8;i++)v|=(arr[j++]&255L)<<(i*8);catalog.put(v,arr[j++]);}
++   }
++   private void capture(Minecraft mc,int x,int z,int level){
++      var w=mc.level;
++      if(!w.hasChunkAt(x,z))return;
++      boolean below=cave||w.dimensionType().hasCeiling();
++      int y=below?level+1:w.getHeight(Heightmap.Types.WORLD_SURFACE,x,z)-1;
++      if(below){
++         int start=y;
++         while(y>start-20&&w.getBlockState(new BlockPos(x,y,z)).isAir())y--;
++         if(y<=start-20)return;
++      }
++      var at=new BlockPos(x,y,z);var color=w.getBlockState(at).getMapColor(w,at);
++      if(color.id==0)return;
++      int shade=((x*7349^z*821^y*137)&7)<3?2:1;
++      if(!below&&w.hasChunkAt(x,z-1)){
++         int prev=w.getHeight(Heightmap.Types.WORLD_SURFACE,x,z-1)-1;
++         if(y!=prev)shade=y>prev?2:0;
++      }
++      byte v=(byte)((color.id<<2)|shade);byte[] data=tile(x,z);int i=(z&15)*16+(x&15);
++      long key=id(x>>4,z>>4);
++      if(data[i]!=v||!catalog.containsKey(key)){
++         data[i]=v;dirty.add(key);if(i==136||!catalog.containsKey(key))catalog.put(key,v);
++      }
++   }
++   private void survey(Minecraft mc){
++      if(sweep<0)return;
++      int side=radius*2+1;
++      for(int n=0;n<(cave||mc.level.dimensionType().hasCeiling()?1:3)&&sweep<side*side;n++){
++         int x=(originX+sweep%side-radius)*16,z=(originZ+sweep/side-radius)*16;sweep++;
++         if(!mc.level.hasChunkAt(x,z))continue;
++         for(int i=0;i<256;i++)capture(mc,x+(i&15),z+(i>>4),mc.player.getBlockY());
++      }
++      if(sweep>=side*side){sweep=-1;flush();}
++   }
++   private void png(int w,int h,int[] rgb){
++      try{
++         var bytes=new java.io.ByteArrayOutputStream();var out=new java.io.DataOutputStream(bytes);
++         out.writeLong(0x89504e470d0a1a0aL);
++         var buf=new java.io.ByteArrayOutputStream();var header=new java.io.DataOutputStream(buf);
++         header.writeInt(w);header.writeInt(h);header.write(new byte[]{8,2,0,0,0});
++         chunk(out,"IHDR",buf.toByteArray());buf.reset();
++         var z=new java.util.zip.DeflaterOutputStream(buf);
++         byte[] line=new byte[w*3+1];
++         for(int y=0;y<h;y++){int j=1;for(int x=0;x<w;x++){int c=rgb[y*w+x];line[j++]=(byte)(c>>16);line[j++]=(byte)(c>>8);line[j++]=(byte)c;}z.write(line);}
++         z.close();chunk(out,"IDAT",buf.toByteArray());chunk(out,"IEND",new byte[0]);
++         EagRuntime.downloadFileWithName("Carbon-Atlas.png",bytes.toByteArray());
++      }catch(Exception e){storageError=true;}
++   }
++   private void chunk(java.io.DataOutputStream out,String type,byte[] data)throws java.io.IOException{
++      byte[] head=type.getBytes(java.nio.charset.StandardCharsets.UTF_8);
++      var crc=new java.util.zip.CRC32();crc.update(head);crc.update(data);
++      out.writeInt(data.length);out.write(head);out.write(data);out.writeInt((int)crc.getValue());
++   }
 +   void flush(){
++      if(!dirty.isEmpty())index();
 +      for(long k:dirty)store(tileKey(k),tiles.get(k));
 +      dirty.clear();
 +   }
 +   void openWorld(String name){
-+      flush();scope=name;tiles.clear();pins.clear();died=storageError=false;
++      flush();scope=name;cave=false;sweep=-1;restoreIndex();tiles.clear();pins.clear();died=storageError=false;
 +      byte[] raw=load(scope);
 +      if(raw==null)return;
 +      for(String line:new String(raw,java.nio.charset.StandardCharsets.UTF_8).split(";")){
@@ -352,6 +422,13 @@ index 00000000..7f9b6d10
 +            pins.add(new Pin(b,a.length==5?a[4]:"Waypoint "+(pins.size()+1),a.length>=4&&a[3].equals("1")));
 +         }catch(NumberFormatException ignored){}
 +      }
++   }
++   private int pinColor(Pin pin){
++      if(pin.death)return 0xffff7777;
++      if(pin.name.startsWith("!"))return 0xffff984c;
++      if(pin.name.startsWith("+"))return 0xff64efb1;
++      if(pin.name.startsWith("#"))return 0xffbe99ff;
++      return GOLD;
 +   }
 +   private void save(){
 +      StringBuilder b=new StringBuilder();
@@ -373,7 +450,7 @@ index 00000000..7f9b6d10
 +      var p=mc.player;var w=mc.level;
 +      if(p==null||w==null||scope.isEmpty())return;
 +      if(p.isDeadOrDying()){
-+         if(!died&&deaths){pins.add(new Pin(p.blockPosition(),"Death "+(pins.size()+1),true));save();}
++         if(!died&&deaths){int deathsFound=0;for(var pin:pins)if(pin.death)deathsFound++;if(deathsFound>=10)for(int j=0;j<pins.size();j++)if(pins.get(j).death){pins.remove(j);break;}pins.add(new Pin(p.blockPosition(),"Death "+(pins.size()+1),true));save();}
 +         died=true;return;
 +      }
 +      died=false;
@@ -385,23 +462,7 @@ index 00000000..7f9b6d10
 +         for(int dx=-16;dx<=16;dx++){
 +            int x=pos.getX()+dx;
 +            if(dx*dx+dz*dz>256||!w.hasChunkAt(x,z))continue;
-+            int y=w.getHeight(Heightmap.Types.WORLD_SURFACE,x,z)-1;
-+            if(w.dimensionType().hasCeiling()){
-+               y=pos.getY()+2;
-+               while(y>pos.getY()-24&&w.getBlockState(new BlockPos(x,y,z)).isAir())y--;
-+            }
-+            BlockPos at=new BlockPos(x,y,z);
-+            var state=w.getBlockState(at);
-+            var color=state.getMapColor(w,at);
-+            if(color.id==0)continue;
-+            int shade=((x*7349^z*821^y*137)&7)<3?2:1;
-+            if(!w.dimensionType().hasCeiling()&&w.hasChunkAt(x,z-1)){
-+               int prev=w.getHeight(Heightmap.Types.WORLD_SURFACE,x,z-1)-1;
-+               if(y!=prev)shade=y>prev?2:0;
-+            }
-+            byte value=(byte)((color.id<<2)|shade);
-+            byte[] data=tile(x,z);int index=(z&15)*16+(x&15);
-+            if(data[index]!=value){data[index]=value;dirty.add(id(x>>4,z>>4));}
++            capture(mc,x,z,pos.getY());
 +         }
 +      }
 +      if(++clock%60==0)flush();
@@ -424,7 +485,7 @@ index 00000000..7f9b6d10
 +         int y=near?55:7;
 +         while(y<85&&!occupied.add(y))y+=15;
 +         if(y>=85)break;
-+         int c=pin.death?0xffff8585:GOLD;
++         int c=pinColor(pin);
 +         g.fill(x-width,y,x+width,y+13,0xd5101722);
 +         g.fill(x-width,y,x+width,y+1,c);
 +         g.centeredText(mc.font,label,x,y+3,c);
@@ -455,73 +516,215 @@ index 00000000..7f9b6d10
 +      public void extractRenderState(GuiGraphicsExtractor g,int x,int y,float t){
 +         g.fill(width/2-120,height/2-62,width/2+120,height/2+63,0xf5111722);
 +         g.centeredText(font,"WAYPOINT   /   "+point.getX()+"  "+point.getY()+"  "+point.getZ(),width/2,height/2-42,MINT);
++         g.centeredText(font,"! orange   + green   # purple",width/2,height/2-30,GOLD);
 +         super.extractRenderState(g,x,y,t);
 +      }
 +   }
 +   private final class AtlasScreen extends Screen{
-+      double cx,cz;int scale=4;
++
 +      AtlasScreen(BlockPos center){super(Component.literal("CarbonClient Atlas"));center(center);}
 +      private void center(BlockPos p){cx=p.getX();cz=p.getZ();}
-+      private void zoom(int by){scale=Math.max(1,Math.min(12,scale+by));}
++      private void zoom(int by){scale=Math.max(minScale(),Math.min(16,scale*(by>0?2:.5)));}
 +      private int sx(int x){return width/2+(int)Math.round((x-cx)*scale);}
 +      private int sz(int z){return height/2+(int)Math.round((z-cz)*scale);}
-+      protected void init(){
-+         addRenderableWidget(Button.builder(Component.literal("+ Pin"),b->minecraft.gui.setScreen(new Editor(this,null,minecraft.player.blockPosition()))).bounds(4,height-24,56,20).build());
-+         addRenderableWidget(Button.builder(Component.literal("Center"),b->center(minecraft.player.blockPosition())).bounds(62,height-24,55,20).build());
-+         addRenderableWidget(Button.builder(Component.literal("-"),b->zoom(-1)).bounds(119,height-24,24,20).build());
-+         addRenderableWidget(Button.builder(Component.literal("+"),b->zoom(1)).bounds(145,height-24,24,20).build());
-+         addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(width-60,height-24,56,20).build());
++      private boolean waiting;
++      private java.util.zip.ZipInputStream zip;
++      private byte[] region;
++      private int cursor,regions,imported,skipped;
++      private String progress="";
++      private long total;
++      private void readChunk(int index)throws Exception{
++         int n=index*4;
++         int off=((region[n]&255)<<16|(region[n+1]&255)<<8|(region[n+2]&255))*4096;
++         if(off==0)return;
++         if(off<8192||off>region.length-5)throw new java.io.IOException();
++         var stream=new java.io.DataInputStream(new java.io.ByteArrayInputStream(region,off,region.length-off));
++         int len=stream.readInt()-1;int kind=stream.readUnsignedByte();
++         if(len<=0||len>region.length-off-5||len>2097152)throw new java.io.IOException();
++         java.io.InputStream input=new java.io.ByteArrayInputStream(region,off+5,len);
++         if(kind==2)input=new java.util.zip.InflaterInputStream(input);
++         else if(kind==1)input=new java.util.zip.GZIPInputStream(input);
++         else if(kind!=3)throw new java.io.IOException();
++         net.minecraft.nbt.CompoundTag tag;
++         try(var data=new java.io.DataInputStream(input)){tag=net.minecraft.nbt.NbtIo.read(data,net.minecraft.nbt.NbtAccounter.create(8388608));}
++         int tx=tag.getIntOr("xPos",9999999),tz=tag.getIntOr("zPos",9999999);
++         if(tx< -1875000||tz< -1875000||tx>=1875000||tz>=1875000)return;
++         var sections=tag.getListOrEmpty("sections");
++         byte[] result=new byte[256];int[] heights=new int[256];Arrays.fill(heights,Integer.MIN_VALUE);
++         for(int j=sections.size()-1;j>=0;j--){
++            var section=sections.getCompoundOrEmpty(j);int high=section.getIntOr("Y",0)*16;
++            var states=section.getCompoundOrEmpty("block_states");var palette=states.getListOrEmpty("palette");
++            int size=palette.size();if(size==0||size>4096)continue;
++            int[] colors=new int[size];
++            for(int i=0;i<size;i++){
++               var name=net.minecraft.resources.Identifier.tryParse(palette.getCompoundOrEmpty(i).getStringOr("Name","minecraft:air"));
++               if(name==null)continue;
++               var block=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(name);
++               if(block!=null)colors[i]=block.defaultBlockState().getMapColor(minecraft.level,BlockPos.ZERO).id;
++            }
++            if(size==1&&colors[0]==0)continue;
++            long[] words=states.getLongArray("data").orElse(new long[0]);
++            int bits=Math.max(4,32-Integer.numberOfLeadingZeros(size-1)),per=64/bits;
++            for(int i=0;i<256;i++){
++               for(int y=15;y>=0&&high+y>heights[i];y--){
++                  int p=y*256+i;
++                  int idx=size==1?0:(int)(words[p/per]>>>((p%per)*bits))&((1<<bits)-1);
++                  if(idx>=size||colors[idx]==0)continue;
++                  heights[i]=high+y;result[i]=(byte)(colors[idx]*4+1);break;
++               }
++            }
++         }
++         int first=0;while(first<256&&result[first]==0)first++;
++         if(first==256)return;
++         long k=id(tx,tz);
++         byte[] prior=tile(tx<<4,tz<<4);
++         for(int i=0;i<256;i++)if(prior[i]==0)prior[i]=result[i];
++         catalog.put(k,result[first]);dirty.add(k);imported++;
 +      }
++      private void finishImport(){
++         if(zip!=null)try{zip.close();}catch(Exception ignored){}
++         waiting=false;zip=null;region=null;flush();
++         progress=imported+" chunks / "+skipped+" skipped";if(imported>0)fit();
++      }
++      private void pump(){
++         try{
++            if(waiting&&EagRuntime.fileChooserHasResult()){
++               waiting=false;var file=EagRuntime.getFileChooserResult();if(file==null||file.fileData==null)return;
++               if(file.fileData.length>134217728){progress="ZIP exceeds 128 MiB";return;}
++               zip=new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(file.fileData));
++               imported=skipped=regions=0;total=0;
++            }
++            if(zip==null)return;
++            if(region==null){
++               var entry=zip.getNextEntry();if(entry==null){finishImport();return;}
++               String path="/"+entry.getName();
++               boolean wanted=path.contains("/region/r.")&&path.endsWith(".mca")&&!path.contains("/DIM-1/")&&!path.contains("/DIM1/")&&!path.contains("/dimensions/");
++               var buf=new java.io.ByteArrayOutputStream();byte[] tmp=new byte[32768];int len;
++               while((len=zip.read(tmp))!=-1){
++                  total+=len;
++                  if(total>536870912||buf.size()>33554432)throw new java.io.IOException();
++                  if(wanted)buf.write(tmp,0,len);
++               }
++               if(!wanted)return;
++               region=buf.toByteArray();cursor=0;regions++;
++            }
++            for(int i=0;i<4&&cursor<1024;i++)try{while(cursor<1024&&region[cursor*4+3]==0)cursor++;if(cursor<1024)readChunk(cursor++);}catch(Exception ex){skipped++;}
++            if(cursor>=1024){region=null;flush();}
++            progress="Import "+regions+" / "+imported+" chunks";
++         }catch(Exception ex){finishImport();progress="Import stopped / "+imported+" chunks";}
++      }
++      private double scale=4;
++      private double cx,cz;
++      private Pin route;
++      private double minScale(){return Math.max(1,Math.min(width-12,height-65))/60000000.0;}
++      private void fit(){
++         int l=minecraft.player.getBlockX(),r=l,t=minecraft.player.getBlockZ(),b=t;
++         for(long key:catalog.keySet()){int x=(int)(key>>32)*16,z=(int)key*16;l=Math.min(x,l);r=Math.max(x+16,r);t=Math.min(z,t);b=Math.max(z+16,b);}
++         for(var p:pins){l=Math.min(l,p.pos.getX());r=Math.max(r,p.pos.getX());t=Math.min(t,p.pos.getZ());b=Math.max(b,p.pos.getZ());}
++         cx=(l+r)/2.;cz=(t+b)/2.;scale=Math.max(minScale(),Math.min(8,Math.min((width-30.)/(r-l+1),(height-100.)/(b-t+1))));
++      }
++      private void tool(int x,int w,String text,Runnable action){
++         addRenderableWidget(Button.builder(Component.literal(text),b->action.run()).bounds(x,height-24,w,20).build());
++      }
++      private void renderTiles(GuiGraphicsExtractor g,int[] rgb){
++         int block=Math.max(1,(int)Math.ceil(scale)),stride=scale>=1?1:scale>=.5?2:scale>=.25?4:scale>=.125?8:16;
++         int step=Math.max(1,(int)Math.ceil(stride*scale));
++         int drawn=0;
++         for(var e:catalog.entrySet()){
++            long k=e.getKey();int bx=(int)(k>>32)*16,bz=(int)k*16;
++            if(sx(bx+16)<0||sz(bz+16)<0||sx(bx)>width+block||sz(bz)>height+block)continue;
++            byte[] data=stride<16?tile(bx,bz):null;
++            for(int a=0;a<16;a+=stride)for(int b=0;b<16;b+=stride){
++               byte value=data==null?e.getValue():data[b*16+a];
++               if(value==0)continue;
++               int x=sx(bx+a)-block/2,y=sz(bz+b)-block/2;
++               if(x>=width||y>=height||x+step<0||y+step<0)continue;
++               int c=MapColor.getColorFromPackedId(value);
++               if(rgb!=null){
++                  for(int j=Math.max(0,y);j<Math.min(height,y+step);j++)Arrays.fill(rgb,j*width+Math.max(0,x),j*width+Math.min(width,x+step),c);
++               }else{
++                  g.fill(x,y,x+step,y+step,c);
++                  if(scale>=5){
++                     int d=1+((bx+a*17^bz+b*13)&3)%(block-2);
++                     g.fill(x+d,y+1,x+d+1,y+3,0x38000000);
++                     g.fill(x+1,y+block-2,x+3,y+block-1,0x35ffffff);
++                  }
++                  if(++drawn>=55000)return;
++               }
++            }
++         }
++      }
++      private void exportMap(){
++         int[] rgb=new int[width*height];Arrays.fill(rgb,0x0c141e);renderTiles(null,rgb);
++         for(Pin p:pins){int x=sx(p.pos.getX()),z=sz(p.pos.getZ());if(x>=0&&x<width&&z>=0&&z<height)rgb[z*width+x]=p.death?0xff5577:0xffcc44;}
++         png(width,height,rgb);
++      }
++      protected void init(){
++         tool(3,33,"Pin",()->minecraft.gui.setScreen(new Editor(this,null,minecraft.player.blockPosition())));
++         tool(37,32,"Me",()->{center(minecraft.player.blockPosition());scale=4;});
++         tool(70,20,"-",()->zoom(-1));tool(91,20,"+",()->zoom(1));
++         tool(112,31,"Fit",this::fit);tool(144,41,"World",()->{cx=cz=0;scale=minScale();});
++         tool(186,39,"Scan",()->{originX=minecraft.player.getBlockX()>>4;originZ=minecraft.player.getBlockZ()>>4;radius=Math.min(32,minecraft.options.renderDistance().get());sweep=0;});
++         tool(226,47,cave?"Surface":"Caves",()->{if(zip!=null||waiting)return;flush();cave=!cave;sweep=-1;tiles.clear();restoreIndex();rebuildWidgets();});
++         tool(274,38,"PNG",this::exportMap);
++         if(width>=365)tool(width-49,46,"Close",this::onClose);
++      }
++      public boolean isPauseScreen(){return false;}
++      public void tick(){super.tick();pump();if(minecraft.level!=null&&minecraft.player!=null)survey(minecraft);}
++      public void onClose(){if(zip!=null)finishImport();flush();super.onClose();}
 +      public boolean keyPressed(KeyEvent e){if(e.key()==77){onClose();return true;}return super.keyPressed(e);}
 +      public boolean mouseScrolled(double x,double y,double dx,double dy){zoom(dy>0?1:-1);return true;}
 +      public boolean mouseDragged(MouseButtonEvent e,double x,double y){cx-=x/scale;cz-=y/scale;return true;}
 +      public boolean mouseClicked(MouseButtonEvent e,boolean dbl){
 +         if(super.mouseClicked(e,dbl))return true;
++         if(e.y()<24&&e.x()<85){
++            if(zip!=null){finishImport();return true;}
++            if(!minecraft.isLocalServer()||cave||!minecraft.level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD)){progress="Local surface only";return true;}
++            waiting=true;EagRuntime.displayFileChooser(null,"zip");return true;
++         }
 +         if(e.y()<24||e.y()>height-27)return false;
 +         for(int i=pins.size()-1;i>=0;i--){
 +            Pin p=pins.get(i);
 +            if(Math.abs(e.x()-sx(p.pos.getX()))<7&&Math.abs(e.y()-sz(p.pos.getZ()))<8){
-+               minecraft.gui.setScreen(new Editor(this,p,p.pos));return true;
++               if(e.button()==1){route=route==p?null:p;return true;}minecraft.gui.setScreen(new Editor(this,p,p.pos));return true;
 +            }
 +         }
 +         return true;
 +      }
 +      public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float dt){
 +         g.fill(0,0,width,height,0xff0e151e);
-+         int x0=(int)cx-width/(2*scale)-2,z0=(int)cz-height/(2*scale)-2;
-+         for(int tz=z0>>4;tz<=((z0+height/scale+5)>>4);tz++)
-+         for(int tx=x0>>4;tx<=((x0+width/scale+5)>>4);tx++){
-+            int bx=tx*16,bz=tz*16;
-+            byte[] data=tile(bx,bz);
-+            for(int i=0;i<256;i++){
-+               if(data[i]==0)continue;
-+               int x=sx(bx+(i&15))-scale/2,y=sz(bz+(i>>4))-scale/2;
-+               if(x>=width||y>=height||x+scale<0||y+scale<0)continue;
-+               int c=MapColor.getColorFromPackedId(data[i]);
-+               g.fill(x,y,x+scale,y+scale,c);
-+               if(scale>=5){
-+                  int d=1+((bx+i*17^bz*13)&3)%(scale-2);
-+                  g.fill(x+d,y+1,x+d+1,y+3,0x30000000);
-+                  g.fill(x+1,y+scale-2,x+3,y+scale-1,0x30ffffff);
-+               }
-+            }
-+         }
++         renderTiles(g,null);
 +         var me=minecraft.player.blockPosition();
 +         int px=sx(me.getX()),py=sz(me.getZ());
 +         g.fill(px-4,py-4,px+5,py+5,0xff091321);g.fill(px-2,py-2,px+3,py+3,MINT);
++         if(route!=null){
++            for(int i=0;i<=80;i++){double t=i/80.;int x=(int)(px*(1-t)+sx(route.pos.getX())*t),y=(int)(py*(1-t)+sz(route.pos.getZ())*t);
++               if(x>=0&&y>=0&&x<width&&y<height)g.fill(x,y,x+2,y+2,MINT);}
++         }
 +         for(Pin p:pins){
 +            int x=sx(p.pos.getX()),y=sz(p.pos.getZ());
 +            if(x<0||x>width||y<0||y>height)continue;
-+            int c=p.death?0xffff8484:GOLD;
++            int c=pinColor(p);
 +            g.fill(x,y-8,x+1,y+2,0xffffffff);g.fill(x+1,y-8,x+7,y-3,c);
 +            g.centeredText(font,p.name,x,y-19,c);
 +         }
 +         g.fill(0,0,width,24,0xff101722);g.fill(0,height-28,width,height,0xff101722);
-+         g.text(font,"CARBON  /  ATLAS",8,8,MINT,false);
-+         g.centeredText(font,"N   ^",width/2,8,0xffffffff);
++         g.text(font,zip==null?"Atlas 2 / ZIP":"Stop import",8,8,MINT,false);
++         g.centeredText(font,sweep<0?(cave?"CAVE":"SURFACE")+" / "+catalog.size()+" tiles":"Scanning "+(100*sweep/((radius*2+1)*(radius*2+1)))+"%",width/2,8,MINT);
 +         String info="X "+(int)cx+"   Z "+(int)cz;
 +         g.text(font,info,width-font.width(info)-8,8,0xffcbd5db,false);
-+         if(width>410)g.text(font,"Drag to pan / Click pin to edit",179,height-18,0xffcbd5db,false);
++         int factor=minecraft.level.dimensionType().hasCeiling()?8:1;
++         String status="View "+(int)Math.min(60000000,width/scale)+" m   "+(factor==8?"Overworld ":"Nether ")+(int)Math.floor(cx*factor/(factor==8?1:8))+" / "+(int)Math.floor(cz*factor/(factor==8?1:8));
++         if(route!=null)status="To "+route.name+" / "+(int)Vec3.atCenterOf(route.pos).distanceTo(minecraft.player.position())+" m";
++         if(!progress.isEmpty())g.text(font,progress,8,43,GOLD,false);
++         int visible=0;
++         for(long key:catalog.keySet()){
++            int x=sx(((int)(key>>32))*16+8),z=sz(((int)(long)key)*16+8);
++            if(x>=0&&x<width&&z>=0&&z<height)visible++;
++         }
++         String area="Mapped ~"+Math.min(100,(int)(visible*25600.0*scale*scale/width/height))+"%";
++         g.text(font,area,width-font.width(area)-8,height-41,MINT,false);
++         g.fill(4,26,font.width(status)+12,40,0xde08131b);g.text(font,status,8,29,MINT,false);
 +         super.extractRenderState(g,mx,my,dt);
 +      }
 +   }
@@ -531,7 +734,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,714 @@
+@@ -0,0 +1,907 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -604,7 +807,7 @@ index 00000000..79aaf551
 +   public static String localId="";
 +   public static int zoom=1;
 +   public static boolean bright;
-+   private boolean armor,map,tool,totem,loaded;
++   private boolean armor=true,map,tool,totem,loaded;
 +   final CarbonAtlas atlas=new CarbonAtlas();
 +   public static boolean flight,water,safe,bridge,noFog;
 +   boolean fps,right=true,tint=true,chests,equip,crystal,sorting,diagonal=true;
@@ -614,7 +817,7 @@ index 00000000..79aaf551
 +   private final String[] names={"X-ray","Zoom","Fullbright","Freecam","Atlas","Waypoint","Armor HUD","Auto tool","Auto totem","Fly","Sprint","Sneak","XYZ","Kill Aura","Auto armor","Auto crystal","Jesus","Safe walk","Bridger","FPS","Chests","No fog","Sort bag","Banners","Death pins","Hide lava","Fire res"};
 +   private final int[] keys={88,67,66,0,77,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 +   private static final int GREEN=0xFF63F5C4;
-+   private void notifyUser(String message){note=message;noteTicks=75;}
++   private void notifyUser(String message){note=message;noteTicks=75;toast=net.minecraft.util.Util.getMillis();}
 +   private static String read(String name){
 +      try{
 +         byte[] data=net.lax1dude.eaglercraft.v1_8.EagRuntime.getStorage(name);
@@ -627,6 +830,8 @@ index 00000000..79aaf551
 +   }
 +   private void save(){
 +      if(!loaded)return;
++      write("carbon.v6.style",""+theme);write("carbon.v6.hud",combatHud?"on":"off");
++      write("carbon.v6.fav",String.join(";",favorites));
 +      StringBuilder b=new StringBuilder();
 +      for(boolean f:new boolean[]{autoSprint,coordinates,focus,armor,map,tool,totem,bright,
 +         terrain.contains(Blocks.STONE),terrain.contains(Blocks.DEEPSLATE),terrain.contains(Blocks.NETHERRACK)})
@@ -648,6 +853,9 @@ index 00000000..79aaf551
 +   }
 +   private void restore(){
 +      loaded=true;
++      favorites.addAll(Arrays.asList(read("carbon.v6.fav").split(";")));
++      String style=read("carbon.v6.style");if(style.length()==1&&style.charAt(0)>='0'&&style.charAt(0)<='4')theme=style.charAt(0)-'0';
++      combatHud=!read("carbon.v6.hud").equals("off");
 +      try{
 +         String profile=read("carbon.classic.visuals");
 +         if(profile.startsWith("1,")){
@@ -780,9 +988,105 @@ index 00000000..79aaf551
 +         if(inv.getSelectedSlot()!=best)Classic.select(p,best);
 +      }
 +   }
++   private boolean combatHud=true, preview, hitSound, adaptive, perf, quiet, eco;
++   private int oldDistance,extraRows;
++   private double oldScale;
++   private net.minecraft.client.CloudStatus oldCloud;
++   private net.minecraft.server.level.ParticleStatus oldParticles;
++   private final Set<String> favorites=new LinkedHashSet<>();
++   private int hitTone, hits, hitAge, lastHurt, targetAge, theme, pace, benchmark, samples, low, sum, savedRange, previousCap, bgCap;
++   private double damage;
++   private long toast;
++   private String bench="";
++   private final int[] graph=new int[32];
++   public static final Deque<Long> clicks=new ArrayDeque<>();
++   public static void clicked(){if(clicks.size()>100)clicks.removeFirst();clicks.addLast(net.minecraft.util.Util.getMillis());}
++   private net.minecraft.world.entity.LivingEntity foe;
++   private float hp;
++   private static final int[] accents={0xff36e3ed,0xffdddddd,0xff96ff52,0xff8bbaff,0xffff546c};
++   private int accent(){return accents[theme];}
++   private int cps(){
++      long now=net.minecraft.util.Util.getMillis();
++      while(!clicks.isEmpty()&&now-clicks.peekFirst()>=1000)clicks.removeFirst();
++      return clicks.size();
++   }
++   private void sample(Minecraft mc){
++      var p=mc.player;var o=mc.options;
++      if(foe!=null&&(foe.level()!=mc.level||--targetAge<=0))foe=null;
++      if(mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult r&&r.getEntity() instanceof net.minecraft.world.entity.LivingEntity e&&e!=p){
++         if(e!=foe){foe=e;hp=e.getHealth();}
++         targetAge=45;
++      }
++      if(foe!=null){
++         float now=foe.getHealth();
++         if(now<hp&&p.distanceToSqr(foe)<36&&cps()>0){
++            damage+=hp-now;hits++;hitAge=6;
++            if(hitSound)mc.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
++               hitTone==0?net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value():net.minecraft.sounds.SoundEvents.EXPERIENCE_ORB_PICKUP,1.65f));
++         }
++         hp=now;
++      }
++      if(hitAge>0)hitAge--;
++      if(++pace%3==0){System.arraycopy(graph,1,graph,0,31);graph[31]=cps();}
++      if(quiet&&!mc.isWindowActive()&&bgCap==0){bgCap=o.framerateLimit().get();o.framerateLimit().set(20);}
++      if(bgCap>0&&(!quiet||mc.isWindowActive())){o.framerateLimit().set(bgCap);bgCap=0;}
++      if(pace%20!=0||!mc.isWindowActive())return;
++      int f=mc.getFps();
++      if(f<=0)return;
++      if(benchmark>0){
++         sum+=f;low=Math.min(low,f);samples++;
++         if(--benchmark==0){bench="Avg "+sum/samples+"  Low "+low+" FPS";notifyUser(bench);}
++      }
++      if(adaptive&&pace%160==0&&mc.gui.screen()==null){
++         int n=o.renderDistance().get();
++         int want=f<28?Math.max(2,n-1):f>53&&n<savedRange?n+1:n;
++         if(want!=n)o.renderDistance().set(want);
++      }
++   }
++   private void dashboard(Minecraft mc,GuiGraphicsExtractor g){
++      var p=mc.player;int a=accent(),w=g.guiWidth(),h=g.guiHeight(),x=8,y=h-103;
++      if(perf||benchmark>0){
++         long mem=(net.lax1dude.eaglercraft.v1_8.EagRuntime.totalMemory()-net.lax1dude.eaglercraft.v1_8.EagRuntime.freeMemory())/1048576;
++         String stats=mc.getFps()+" FPS   "+mc.options.renderDistance().get()+" ch   "+mem+" MiB";
++         g.fill(w-mc.font.width(stats)-13,21,w-4,35,0xd4071019);
++         g.text(mc.font,stats,w-mc.font.width(stats)-8,24,a,false);
++         if(benchmark>0||!bench.isEmpty())g.text(mc.font,benchmark>0?"Benchmark "+benchmark+"s":bench,w-113,38,a);
++      }
++      if(!combatHud||mc.gui.screen()!=null)return;
++      int count=p.getInventory().countItem(Items.TOTEM_OF_UNDYING);
++      g.fill(x,y,x+112,y+53,0xde08121c);g.fill(x,y,x+112,y+1,a);
++      g.text(mc.font,cps()+" CPS",x+5,y+5,a,false);
++      for(int i=0;i<32;i++)g.fill(x+44+i*2,y+14-Math.min(10,graph[i]),x+45+i*2,y+15,a);
++      g.text(mc.font,"Totems "+count+"  Hits "+hits,x+5,y+19,0xffeef7fa,false);
++      g.text(mc.font,"Est. damage "+(int)damage,x+5,y+30,0xffa9c7d9,false);
++      int ready=(int)(102*p.getAttackStrengthScale(0));
++      g.fill(x+5,y+44,x+107,y+47,0xff243647);g.fill(x+5,y+44,x+5+ready,y+47,a);
++      if(foe!=null){
++         int fx=w-121;
++         g.fill(fx,y,w-7,y+38,0xdc07121a);
++         g.text(mc.font,mc.font.plainSubstrByWidth(foe.getName().getString(),102),fx+5,y+5,a,false);
++         g.text(mc.font,(int)Math.ceil(hp)+" HP  "+foe.getArmorValue()+" DEF  "+(int)p.distanceTo(foe)+"m",fx+5,y+17,-1,false);
++         g.fill(fx+5,y+30,fx+109,y+33,0xff25374a);
++         g.fill(fx+5,y+30,fx+5+(int)(104*hp/Math.max(1,foe.getMaxHealth())),y+33,0xffff7485);
++      }
++      if(hitAge>0){g.centeredText(mc.font,"×",w/2,h/2-4,a);if(hitAge>=5&&foe!=null){mc.particleEngine.createTrackingEmitter(foe,net.minecraft.core.particles.ParticleTypes.CRIT,1);hitAge=4;}}
++      if(preview){
++         int l=w/2-81,t=Math.max(4,h/2-66);
++         g.fill(l-3,t-3,l+165,t+55,0xdf0a111b);
++         for(int i=0;i<27;i++){var stack=p.getInventory().getItem(i+9);if(!stack.isEmpty()){int xx=l+18*(i%9),yy=t+18*(i/9);g.item(stack,xx,yy);g.itemDecorations(mc.font,stack,xx,yy);}}
++         var hand=p.getMainHandItem();
++         for(var slot:EquipmentSlot.values())if(slot==EquipmentSlot.HEAD||slot==EquipmentSlot.CHEST||slot==EquipmentSlot.LEGS||slot==EquipmentSlot.FEET){
++            double diff=rating(hand,slot)-rating(p.getItemBySlot(slot),slot);
++            if(rating(hand,slot)>0){g.centeredText(mc.font,slot.name()+"  "+(diff>=0?"+":"")+Math.round(diff*10)/10.0,l+81,t+58,a);break;}
++         }
++      }
++   }
 +   private void hud(Minecraft mc,GuiGraphicsExtractor g){
 +      var p=mc.player;
-+      if(noteTicks>0)g.centeredText(mc.font,note,g.guiWidth()/2,g.guiHeight()-70,GREEN);
++      if(noteTicks>0){
++         int tx=g.guiWidth()-mc.font.width(note)-15+(int)Math.max(0,150-(net.minecraft.util.Util.getMillis()-toast))/2;
++         g.fill(tx-6,45,g.guiWidth(),62,0xef081320);g.fill(tx-6,45,tx-4,62,accent());g.text(mc.font,note,tx,49,accent(),false);
++      }
 +      if(camera!=null)g.text(mc.font,"Freecam   /   WASD + Space + Shift",6,44,GREEN);
 +      if(armor){
 +         int y=58;
@@ -794,8 +1098,8 @@ index 00000000..79aaf551
 +            g.text(mc.font,slot.name()+" "+pct+"%",6,y,pct<20?0xFFFF806A:GREEN);y+=11;
 +         }
 +      }
-+      atlas.hud(mc,g);Classic.hud(mc,g);
-+      extraHud(mc,g);
++      atlas.hud(mc,g);
++      extraHud(mc,g);dashboard(mc,g);
 +      // The switch requests an effect. Only display protection that the game has actually applied.
 +      var effect=p.getEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE);
 +      if(lavaHidden()||fireRequested||p.isInLava()){
@@ -820,7 +1124,7 @@ index 00000000..79aaf551
 +      if(p!=null&&mc.level!=null)atlas.tick(mc);
 +      Classic.update(mc,players);
 +      if(mc.level==null||mc.player==null)return;
-+      assist(mc);
++      sample(mc);assist(mc);
 +      if(camera!=null||!aura||p==null||mc.gameMode==null||mc.level==null||mc.gui.screen()!=null
 +            ||mc.isPaused()||!p.isAlive()||p.isSpectator()||p.isUsingItem()
 +            ||p.getAttackStrengthScale(0)<1||mc.options.keyAttack.isDown())return;
@@ -869,6 +1173,74 @@ index 00000000..79aaf551
 +
 +   Screen menu(){return new Panel();}
 +   private final class Panel extends Screen {
++      private String filter="";
++      private boolean searching,stars,dragging;
++      private int offX,offY;
++      private Entry detail;
++      private int rows(){return Math.min(10,6+extraRows);}
++      private int bottom(){return 166+(rows()-6)*21;}
++      private void boost(){
++         var o=minecraft.options;
++         entry("Combat HUD",combatHud,"Target, cooldown, hits and CPS",()->combatHud=!combatHud);
++         entry("Armor",armor,"Armor durability in percent",()->armor=!armor);
++         entry("Inventory",preview,"Inventory and held armor comparison",()->preview=!preview);
++         entry("Hit sound",hitSound,"Play a sound when the target loses health",()->hitSound=!hitSound);
++         entry(hitTone==0?"Click":"Chime",hitTone>0,"Change hit sound",()->hitTone=1-hitTone);
++         entry("Reset stats",false,"Clear session damage and hits",()->{hits=0;damage=0;});
++         entry("Chromebook",eco,"4 chunks, low particles and 30 FPS cap",()->{
++            if(!eco){
++               previousCap=o.framerateLimit().get();oldDistance=o.renderDistance().get();oldScale=o.entityDistanceScaling().get();oldCloud=o.cloudStatus().get();oldParticles=o.particles().get();
++               adaptive=false;o.renderDistance().set(Math.min(oldDistance,4));o.entityDistanceScaling().set(.5);o.framerateLimit().set(30);
++               o.particles().set(net.minecraft.server.level.ParticleStatus.MINIMAL);o.cloudStatus().set(net.minecraft.client.CloudStatus.OFF);perf=true;
++            }else{o.renderDistance().set(oldDistance);o.entityDistanceScaling().set(oldScale);o.framerateLimit().set(previousCap);o.cloudStatus().set(oldCloud);o.particles().set(oldParticles);}
++            eco=!eco;
++         });
++         entry("Adaptive",adaptive,"Adjust render distance every 8 seconds",()->{if(!adaptive)savedRange=o.renderDistance().get();else o.renderDistance().set(savedRange);adaptive=!adaptive;});
++         entry("Memory",perf,"FPS, chunks and used heap",()->perf=!perf);
++         entry("Background",quiet,"Limit inactive windows to 20 FPS",()->quiet=!quiet);
++         entry("Particles",o.particles().get()!=net.minecraft.server.level.ParticleStatus.ALL,"Switch between minimum and all",()->o.particles().set(o.particles().get()==net.minecraft.server.level.ParticleStatus.ALL?net.minecraft.server.level.ParticleStatus.MINIMAL:net.minecraft.server.level.ParticleStatus.ALL));
++         entry("Benchmark",benchmark>0,"Measure FPS for 20 active seconds",()->{benchmark=20;samples=sum=0;low=99999;perf=true;minecraft.gui.setScreen(null);});
++         entry("Entities "+(int)(100*o.entityDistanceScaling().get())+"%",false,"Cycle entity render distance",()->{double n=o.entityDistanceScaling().get();o.entityDistanceScaling().set(n>=1?.5:n+.25);});
++         entry("Theme",true,"Cycle Eclipse / AMOLED / Neon / Arctic / Crimson",()->theme=(theme+1)%5);
++      }
++      private void resize(int delta){extraRows=Math.max(0,Math.min(Math.min(4,(height-204)/21),extraRows+delta));scroll=0;rebuildWidgets();}
++      public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent e,boolean dbl){
++         int x=(int)e.x()-left,y=(int)e.y()-top;
++         if(y>=0&&y<=31&&x>=0&&x<310){
++            if(x<99){dragging=true;return true;}
++            if(x<185){if(page<2)change(2);searching=!searching;filter="";scroll=0;stars=false;}
++            else if(x<211){if(page<2)change(2);stars=!stars;searching=false;filter="";scroll=0;}
++            else if(x<235)resize(-1);
++            else if(x<259)resize(1);
++            else if(x<284)theme=(theme+1)%5;
++            else {onClose();return true;}
++            save();rebuildWidgets();return true;
++         }
++         if(e.button()==1&&page>=2&&x>=110&&x<299&&y>=39&&y<bottom()){
++            int idx=scroll*2+(y-39)/21*2+(x-110)/95;
++            if(idx<entries.size()&&page!=5){detail=entries.get(idx);rebuildWidgets();return true;}
++         }
++         return super.mouseClicked(e,dbl);
++      }
++      public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent e,double dx,double dy){
++         if(!dragging)return super.mouseDragged(e,dx,dy);
++         offX+=(int)Math.round(dx);offY+=(int)Math.round(dy);rebuildWidgets();return true;
++      }
++      public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent e){dragging=false;return super.mouseReleased(e);}
++      public boolean charTyped(net.minecraft.client.input.CharacterEvent e){
++         if(searching&&e.isAllowedChatCharacter()&&filter.length()<24){filter+=e.codepointAsString();scroll=0;rebuildWidgets();return true;}
++         return super.charTyped(e);
++      }
++      private void context(){
++         var d=detail;
++         row(12,49,285,d.title,false,0,()->detail=null);
++         row(12,80,138,"Toggle / open",d.on,accent(),()->{detail=null;d.action.run();});
++         row(154,80,143,favorites.contains(d.title)?"Unstar":"Favorite",favorites.contains(d.title),accent(),()->{
++            if(!favorites.remove(d.title))favorites.add(d.title);detail=null;
++         });
++         row(12,108,138,"Key bindings",false,0,()->{detail=null;change(5);});
++         row(154,108,143,"Back",false,0,()->detail=null);
++      }
 +      private int page,left,top,scroll,maxScroll,binding=-1;
 +      private Classic pending;
 +      private String help="";
@@ -887,7 +1259,7 @@ index 00000000..79aaf551
 +            default -> switch(c.ordinal()/15){case 0->2;case 1,2->6;case 3,4,9->3;default->4;};
 +         };
 +      }
-+      private void change(int tab){page=tab;scroll=0;pending=null;binding=-1;}
++      private void change(int tab){filter="";searching=stars=false;detail=null;page=tab;scroll=0;pending=null;binding=-1;}
 +      private void move(int rows){
 +         scroll=Math.max(0,Math.min(maxScroll,scroll+rows));pending=null;binding=-1;rebuildWidgets();
 +      }
@@ -897,7 +1269,13 @@ index 00000000..79aaf551
 +      }
 +      private void listControls(){
 +         entries.clear();
++         int origin=page;
++         boolean all=stars||searching||!filter.isEmpty();
++         for(int section=2;section<=7;section++){
++         if(all?section==5:section!=origin)continue;
++         page=section;
 +         switch(page){
++            case 7 -> boost();
 +            case 2 -> {
 +               mod(13,aura);entry("Include players",players,"Allow player targets",()->players=!players);
 +               mod(14,equip);mod(15,crystal);mod(8,totem);
@@ -935,16 +1313,19 @@ index 00000000..79aaf551
 +               pending=null;c.toggle(minecraft);
 +            });
 +         }
-+         maxScroll=Math.max(0,(entries.size()+1)/2-6);
++         }
++         page=origin;
++         if(all)entries.removeIf(e->stars?!favorites.contains(e.title):!e.title.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT)));
++         maxScroll=Math.max(0,(entries.size()+1)/2-rows());
 +         scroll=Math.min(scroll,maxScroll);
-+         for(int i=0;i<12&&scroll*2+i<entries.size();i++){
++         for(int i=0;i<rows()*2&&scroll*2+i<entries.size();i++){
 +            Entry e=entries.get(scroll*2+i);
 +            row(110+95*(i%2),39+21*(i/2),93,e.title,e.on,MINT,e.action);
 +         }
-+         row(110,166,50,"Up",false,0,()->move(-6));
-+         row(243,166,55,"Down",false,0,()->move(6));
++         row(110,bottom(),50,"Up",false,0,()->move(-rows()));
++         row(243,bottom(),55,"Down",false,0,()->move(rows()));
 +      }
-+      private static final int MINT=0xFF63F5C4;
++      private int MINT;
 +      Panel(){super(Component.literal("CarbonClient"));}
 +      private void row(int x,int y,int w,String name,boolean enabled,int color,Runnable action){
 +         var face=this.font;
@@ -956,9 +1337,9 @@ index 00000000..79aaf551
 +            }
 +            protected void extractContents(GuiGraphicsExtractor g,int mx,int my,float dt){
 +               int x=getX(),y=getY(),end=x+getWidth();
-+               g.fill(x,y,end,y+20,isHoveredOrFocused()?0xFF314050:enabled?0xFF203838:0xFF1D2430);
-+               g.fill(x,y,x+2,y+20,enabled?color:0xFF455164);
-+               boolean compact=page>=2&&getX()>=left+110&&getY()<top+165;
++               g.fill(x,y,end,y+20,isHoveredOrFocused()?0xff283948:enabled?(MINT&0xffffff)|0x44000000:0xaa141e29);
++               g.fill(x,y,x+2,y+20,enabled?(color==0?MINT:color):0xff242f3a);
++               boolean compact=detail==null&&page>=2&&getX()>=left+110&&getY()<top+bottom();
 +               int available=getWidth()-(compact?9:color==0?21:30);
 +               String label=getMessage().getString();
 +               if(compact&&isHoveredOrFocused()){
@@ -968,9 +1349,9 @@ index 00000000..79aaf551
 +               if(face.width(label)>available){
 +                  float scale=available/(float)face.width(label);
 +                  g.pose().pushMatrix();g.pose().translate(x+4f,y+10f-4f*scale);g.pose().scale(scale,scale);
-+                  g.text(face,label,0,0,enabled?color:0xFFE1E6EF,false);g.pose().popMatrix();
-+               }else g.text(face,label,x+5,y+6,enabled?color:0xFFE1E6EF,false);
-+               if(compact)return;
++                  g.text(face,label,0,0,enabled?(color==0?MINT:color):0xFFE1E6EF,false);g.pose().popMatrix();
++               }else g.text(face,label,x+5,y+6,enabled?(color==0?MINT:color):0xFFE1E6EF,false);
++               if(compact){if(favorites.contains(label))g.fill(end-5,y+2,end-2,y+5,0xffffd370);return;}
 +               if(color==0)g.text(face,">",end-12,y+6,MINT,false);
 +               else {
 +                  g.fill(end-23,y+6,end-5,y+14,enabled?color:0xFF485468);
@@ -987,9 +1368,13 @@ index 00000000..79aaf551
 +         });
 +      }
 +      protected void init(){
-+         left=width/2-155;top=height/2-99;
-+         String[] tabs={"X-ray","Terrain","Combat","Utility","Visual","Keys","Movement"};
-+         for(int i=0;i<tabs.length;i++){int id=i;row(10,39+i*21,90,tabs[i],false,0,()->change(id));}
++         MINT=accent();
++         extraRows=Math.min(extraRows,Math.max(0,(height-204)/21));
++         left=Math.max(0,Math.min(width-310,width/2-155+offX));
++         top=Math.max(0,Math.min(height-bottom()-36,(height-bottom()-36)/2+offY));
++         if(detail!=null){context();return;}
++         String[] tabs={"X-ray","Terrain","Combat","Utility","Visual","Keys","Movement","HUD + Boost"};
++         for(int i=0;i<tabs.length;i++){int id=i;row(10,33+i*20,90,tabs[i],page==i,0,()->change(id));}
 +         if(page>=2){listControls();return;}
 +         if(page==0){
 +            row(110,39,188,"X-ray",world!=null,MINT,()->toggle(minecraft));
@@ -1012,6 +1397,13 @@ index 00000000..79aaf551
 +         }
 +      }
 +      public boolean keyPressed(net.minecraft.client.input.KeyEvent event){
++         if(detail!=null&&event.key()==256){detail=null;rebuildWidgets();return true;}
++         if(searching){
++            if(event.key()==256){filter="";searching=false;}
++            else if(event.key()==259&&!filter.isEmpty())filter=filter.substring(0,filter.length()-1);
++            else if(event.key()==257)searching=false;
++            scroll=0;rebuildWidgets();return true;
++         }
 +         if(page!=5||pending==null&&binding<0)return super.keyPressed(event);
 +         int k=event.key();
 +         if(k==256){pending=null;binding=-1;rebuildWidgets();return true;}
@@ -1024,22 +1416,26 @@ index 00000000..79aaf551
 +      }
 +      public void extractRenderState(GuiGraphicsExtractor g,int x,int y,float dt){
 +         int l=left,t=top;
-+         g.fill(l-3,t-3,l+313,t+202,0x8010141B);
-+         g.fill(l,t,l+310,t+198,0xFF10151F);
-+         g.fill(l,t,l+310,t+2,MINT);
-+         g.fill(l,t+32,l+310,t+33,0xFF2B3646);
-+         g.text(font,"CarbonClient",l+11,t+13,MINT,false);
-+         g.text(font,new String[]{"ORE FILTERS","TERRAIN","COMBAT","UTILITY","VISUAL","KEYS / A-Z","MOVEMENT"}[page],l+110,t+13,0xFFEAF2FC,false);
-+         g.text(font,"v5",l+276,t+13,0xFF92A3BA,false);
-+         g.fill(l+6,t+39+21*page,l+8,t+59+21*page,MINT);
-+         if(page>=2)g.centeredText(font,(scroll*2+1)+"-"+Math.min(scroll*2+12,entries.size())+" / "+entries.size(),l+201,t+172,MINT);
++         g.fill(0,0,width,height,0x76000810);
++         int edge=t+bottom()+36;
++         g.fill(l-2,t-2,l+312,edge+2,0x9900060c);
++         g.fill(l,t,l+310,edge,theme==1?0xff000000:0xf509101a);
++         g.fill(l,t,l+310,t+2,MINT);g.fill(l+104,t+33,l+105,edge-12,0xff233043);
++         g.text(font,"C / ECLIPSE",l+11,t+12,MINT,false);
++         g.fill(l+107,t+7,l+183,t+25,0xff182431);
++         g.text(font,font.plainSubstrByWidth(searching?filter+"_":filter.isEmpty()?"Search":filter,69),l+111,t+12,-1,false);
++         g.text(font,"*",l+193,t+12,stars?0xffffcc50:MINT,false);
++         g.text(font,"-",l+220,t+12,-1,false);g.text(font,"+",l+243,t+12,-1,false);
++         g.fill(l+267,t+11,l+276,t+20,MINT);g.text(font,"x",l+293,t+12,-1,false);
++         if(detail!=null){super.extractRenderState(g,x,y,dt);g.centeredText(font,font.plainSubstrByWidth(detail.tip,290),l+155,t+145,MINT);return;}
++         if(page>=2)g.centeredText(font,entries.isEmpty()?"No results":(scroll*2+1)+"-"+Math.min(scroll*2+2*rows(),entries.size())+" / "+entries.size(),l+201,t+bottom()+6,MINT);
 +         if(page==1){
 +            g.text(font,"Hidden lava still burns.",l+111,t+177,0xFFFFB066,false);
 +         }
-+         help="Scroll to browse";
++         help="Right click for options  /  Scroll to browse";
 +         super.extractRenderState(g,x,y,dt);
-+         if(page>=2)g.centeredText(font,pending!=null||binding>=0?(page==5?"A-Z to bind, Backspace to clear":"Click Kick again to disconnect"):help,l+155,t+191,0xffbfd6e4);
-+         if(noteTicks>0)g.centeredText(font,note,width/2,t+204,MINT);
++         if(page>=2)g.centeredText(font,pending!=null||binding>=0?(page==5?"A-Z to bind, Backspace to clear":"Click Kick again to disconnect"):font.plainSubstrByWidth(help,298),l+155,t+bottom()+24,0xffbfd6e4);
++         if(noteTicks>0)g.centeredText(font,note,width/2,t+bottom()+20,MINT);
 +      }
 +   }
 +   private static double gap(double value,int section){
@@ -1092,7 +1488,7 @@ index 00000000..79aaf551
 +   }
 +   void draw(Minecraft mc,GuiGraphicsExtractor g){
 +      if(mc.player==null)return;
-+      hud(mc,g);Classic.hud(mc,g);
++      hud(mc,g);
 +      if(coordinates){
 +         BlockPos pos=mc.player.blockPosition();
 +         g.text(mc.font,"XYZ  "+pos.getX()+"  "+pos.getY()+"  "+pos.getZ(),6,19,0xFFE3EBF4);
@@ -1415,16 +1811,32 @@ diff --git a/game/src/main/java/net/minecraft/client/gui/screens/TitleScreen.jav
 index 8fd77521..c83fed98 100644
 --- a/game/src/main/java/net/minecraft/client/gui/screens/TitleScreen.java
 +++ b/game/src/main/java/net/minecraft/client/gui/screens/TitleScreen.java
-@@ -354,7 +354,7 @@ public class TitleScreen extends Screen {
-          this.splash.extractRenderState(graphics, this.width, this.font, widgetFade);
-       }
+@@ -350,11 +350,19 @@ public class TitleScreen extends Screen {
+       this.extractPanorama(graphics, a);
++      int center=this.width/2, titleY=this.height/4-17;
++      graphics.fill(0,0,this.width,this.height,0x99101a25);
++      graphics.fill(center-113,titleY-13,center+113,this.height/4+145,0x95060f19);
++      graphics.fill(center-113,titleY-13,center+113,titleY-12,0xff39dcec);
++      graphics.pose().pushMatrix();
++      graphics.pose().translate((float)center,(float)titleY);
++      graphics.pose().scale(2.0f,2.0f);
++      graphics.centeredText(this.font,"CarbonClient",0,0,0xfff0fcff);
++      graphics.pose().popMatrix();
++      graphics.centeredText(this.font,"E C L I P S E    /    V6",center,titleY+26,0xff45def4);
++      graphics.centeredText(this.font,"[ * ] Settings    [ M ] Atlas",center,titleY+43,0xffbacada);
++      graphics.fill(center-26,titleY+57,center+26,titleY+58,0xff44dbea);
+       super.extractRenderState(graphics, mouseX, mouseY, a);
+-      this.logoRenderer.extractRenderState(graphics, this.width, this.logoRenderer.keepLogoThroughFade() ? 1.0F : widgetFade);
+-      if (this.splash != null && !this.minecraft.options.hideSplashTexts().get()) {
+-         this.splash.extractRenderState(graphics, this.width, this.font, widgetFade);
+-      }
  
 -      String versionString = "Minecraft " + SharedConstants.getCurrentVersion().name();
 +      String versionString = "CarbonClient " + SharedConstants.getCurrentVersion().name();
        if (this.minecraft.isDemo()) {
           versionString = versionString + " Demo";
        }
-@@ -365,8 +365,7 @@ public class TitleScreen extends Screen {
+@@ -365,8 +373,7 @@ public class TitleScreen extends Screen {
  
        if (net.lax1dude.eaglercraft.v1_8.minecraft.EaglerHosted.isActive()) {
           // Eagler branding (kept minimal per Matej)
@@ -2119,7 +2531,7 @@ PATCH
 cp "$dest/../Classic.java" game/src/main/java/net/minecraft/client/gui/Classic.java
 git diff --check
 npm ci --ignore-scripts
-sed -i "s/<title>.*<\/title>/<title>CarbonClient v5 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
+sed -i "s/<title>.*<\/title>/<title>CarbonClient v6 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
 # The pinned source ships neither external audio archive. Keep the server,
 # remove the missing audio from the browser manifest and skip music export.
 sed -i '/{ url: "sounds\.epk/d' target_teavm_wasm_gc/src/web/index.html

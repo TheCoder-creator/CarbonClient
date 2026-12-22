@@ -37,7 +37,7 @@ export default {async fetch(req,env,ctx){
   "Content-Type":"text/html; charset=utf-8","Cache-Control":"no-cache",
   "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
  }});
- if(!key||key==='index.html'||key==='play'){
+ if(!key||key==='index.html'||key==='play'||key==='download'||key==='download/'){
   const loader=await homepage(env.GAME);
   return new Response(key==='play'?loader:launcher(loader),{headers:{...headers,"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-cache"}});
  }

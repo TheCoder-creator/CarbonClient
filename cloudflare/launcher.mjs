@@ -113,7 +113,7 @@ function checkTab(){
 }
 window.addEventListener('focus',checkTab);
 document.addEventListener('visibilitychange',checkTab);
-if(window.top===window.self)start();
+if(location.pathname==='/download'||location.pathname==='/download/'){statusLine.textContent='Offline edition · One HTML file';download.click()}else if(window.top===window.self)start();
 else state('Open CarbonClient in a new tab.','Launch game');
 </script>
 <script>
