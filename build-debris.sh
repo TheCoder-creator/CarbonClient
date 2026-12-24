@@ -301,7 +301,7 @@ new file mode 100644
 index 00000000..7f9b6d10
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/CarbonAtlas.java
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,491 @@
 +package net.minecraft.client.gui;
 +
 +import java.util.*;
@@ -376,15 +376,79 @@ index 00000000..7f9b6d10
 +         data[i]=v;dirty.add(key);if(i==136||!catalog.containsKey(key))catalog.put(key,v);
 +      }
 +   }
++   private long requestId,sent;
++   private int[] cloudX=new int[4],cloudZ=new int[4];
++   private int pending;
++   private String cloudMsg="";
++   private void bridge(String key,byte[] data){EagRuntime.setStorage("ccbridge."+key,data);}
++   private void cloudStop(String msg){
++      pending=0;sweep=-1;cloudMsg=msg;flush();
++      try{bridge("request",null);bridge("reply",null);}catch(Exception ignored){}
++   }
++   private void startScan(Minecraft mc){
++      if(sweep>=0){cloudStop("Stopped");return;}
++      byte[] heartbeat=load("ccbridge.ready");
++      if(heartbeat==null||heartbeat.length!=8||Math.abs(System.currentTimeMillis()-java.nio.ByteBuffer.wrap(heartbeat).getLong())>12000){
++         cloudMsg="Sign in with HorizenDrive (F8)";
++         bridge("open",new byte[]{1});return;
++      }
++      originX=mc.player.getBlockX()>>4;originZ=mc.player.getBlockZ()>>4;
++      radius=Math.min(32,mc.options.renderDistance().get());sweep=0;pending=0;cloudMsg="Cloud / click Scan to stop";
++   }
++   private void packed(Minecraft mc,int x,int z,java.io.DataOutputStream out)throws Exception{
++      var chunk=mc.level.getChunk(x,z);
++      out.writeInt(x);out.writeInt(z);
++      var sections=chunk.getSections();
++      var buf=new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
++      try{
++         for(int s=sections.length-1;s>=0;s--){
++            var section=sections[s];if(section.hasOnlyAir())continue;
++            int y=mc.level.getSectionYFromSectionIndex(s)*16;
++            if((cave||mc.level.dimensionType().hasCeiling())&&(y>mc.player.getBlockY()+1||y+15<mc.player.getBlockY()-18))continue;
++            buf.clear();section.getStates().write(buf);
++            int bits=buf.readUnsignedByte();int count=bits==0?1:bits<=8?buf.readVarInt():net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size();
++            out.writeInt(y);out.writeByte(bits);out.writeInt(count);
++            for(int j=0;j<count;j++){
++               var state=net.minecraft.world.level.block.Block.stateById(bits<=8?buf.readVarInt():j);
++               out.writeByte(state.getMapColor(mc.level,BlockPos.ZERO).id);
++            }
++            byte[] raw=new byte[buf.readableBytes()];buf.readBytes(raw);out.write(raw);
++         }
++         out.writeInt(Integer.MIN_VALUE);
++      }finally{buf.release();}
++   }
 +   private void survey(Minecraft mc){
 +      if(sweep<0)return;
-+      int side=radius*2+1;
-+      for(int n=0;n<(cave||mc.level.dimensionType().hasCeiling()?1:3)&&sweep<side*side;n++){
-+         int x=(originX+sweep%side-radius)*16,z=(originZ+sweep/side-radius)*16;sweep++;
-+         if(!mc.level.hasChunkAt(x,z))continue;
-+         for(int i=0;i<256;i++)capture(mc,x+(i&15),z+(i>>4),mc.player.getBlockY());
-+      }
-+      if(sweep>=side*side){sweep=-1;flush();}
++      try{
++         int side=radius*2+1;
++         if(pending>0){
++            byte[] reply=load("ccbridge.reply");
++            if(System.currentTimeMillis()-sent>45000){cloudStop("Cloud timeout / retry");return;}
++            if(reply==null||reply.length<8||java.nio.ByteBuffer.wrap(reply).getLong()!=requestId)return;
++            if(reply.length!=8+256*pending){cloudStop("Cloud failed / F8 for details");return;}
++            for(int j=0;j<pending;j++){
++               byte[] raw=Arrays.copyOfRange(reply,8+j*256,8+(j+1)*256);
++               int first=0;while(first<256&&raw[first]==0)first++;
++               if(first==256)continue;
++               long k=id(cloudX[j],cloudZ[j]);tiles.put(k,raw);dirty.add(k);catalog.put(k,raw[136]==0?raw[first]:raw[136]);
++            }
++            pending=0;bridge("reply",null);bridge("request",null);
++            if(dirty.size()>=32)flush();
++         }
++         if(sweep>=side*side){
++            cloudStop("Scan complete / F8 for Drive");
++            bridge("save",scope.getBytes(java.nio.charset.StandardCharsets.UTF_8));return;
++         }
++         var bytes=new java.io.ByteArrayOutputStream();var out=new java.io.DataOutputStream(bytes);
++         requestId=System.currentTimeMillis();out.writeLong(requestId);
++         out.writeInt((cave||mc.level.dimensionType().hasCeiling())?mc.player.getBlockY()+1:Integer.MAX_VALUE);
++         for(int n=0;n<32&&sweep<side*side&&pending<4&&bytes.size()<240000;n++){
++            int x=originX+sweep%side-radius,z=originZ+sweep/side-radius;sweep++;
++            if(!mc.level.hasChunkAt(x*16,z*16))continue;
++            packed(mc,x,z,out);cloudX[pending]=x;cloudZ[pending++]=z;
++         }
++         if(pending>0){sent=System.currentTimeMillis();bridge("request",bytes.toByteArray());}
++      }catch(Exception e){cloudStop("Cloud unavailable / check storage");}
 +   }
 +   private void png(int w,int h,int[] rgb){
 +      try{
@@ -411,7 +475,7 @@ index 00000000..7f9b6d10
 +      dirty.clear();
 +   }
 +   void openWorld(String name){
-+      flush();scope=name;cave=false;sweep=-1;restoreIndex();tiles.clear();pins.clear();died=storageError=false;
++      pending=0;cloudMsg="";flush();scope=name;cave=false;sweep=-1;restoreIndex();tiles.clear();pins.clear();died=storageError=false;
 +      byte[] raw=load(scope);
 +      if(raw==null)return;
 +      for(String line:new String(raw,java.nio.charset.StandardCharsets.UTF_8).split(";")){
@@ -454,7 +518,7 @@ index 00000000..7f9b6d10
 +         died=true;return;
 +      }
 +      died=false;
-+      if(mc.isPaused())return;
++      if(mc.isPaused()||sweep>=0)return;
 +      var pos=p.blockPosition();
 +      // Record a circular footprint at the player's feet, never the detached camera.
 +      for(int n=0;n<3;n++){
@@ -521,7 +585,7 @@ index 00000000..7f9b6d10
 +      }
 +   }
 +   private final class AtlasScreen extends Screen{
-+
++      
 +      AtlasScreen(BlockPos center){super(Component.literal("CarbonClient Atlas"));center(center);}
 +      private void center(BlockPos p){cx=p.getX();cz=p.getZ();}
 +      private void zoom(int by){scale=Math.max(minScale(),Math.min(16,scale*(by>0?2:.5)));}
@@ -664,20 +728,20 @@ index 00000000..7f9b6d10
 +         tool(37,32,"Me",()->{center(minecraft.player.blockPosition());scale=4;});
 +         tool(70,20,"-",()->zoom(-1));tool(91,20,"+",()->zoom(1));
 +         tool(112,31,"Fit",this::fit);tool(144,41,"World",()->{cx=cz=0;scale=minScale();});
-+         tool(186,39,"Scan",()->{originX=minecraft.player.getBlockX()>>4;originZ=minecraft.player.getBlockZ()>>4;radius=Math.min(32,minecraft.options.renderDistance().get());sweep=0;});
-+         tool(226,47,cave?"Surface":"Caves",()->{if(zip!=null||waiting)return;flush();cave=!cave;sweep=-1;tiles.clear();restoreIndex();rebuildWidgets();});
++         tool(186,39,"Scan",()->startScan(minecraft));
++         tool(226,47,cave?"Surface":"Caves",()->{if(zip!=null||waiting||sweep>=0)return;cloudMsg="";flush();cave=!cave;sweep=-1;tiles.clear();restoreIndex();rebuildWidgets();});
 +         tool(274,38,"PNG",this::exportMap);
 +         if(width>=365)tool(width-49,46,"Close",this::onClose);
 +      }
 +      public boolean isPauseScreen(){return false;}
-+      public void tick(){super.tick();pump();if(minecraft.level!=null&&minecraft.player!=null)survey(minecraft);}
-+      public void onClose(){if(zip!=null)finishImport();flush();super.onClose();}
++      public void tick(){super.tick();pump();if(sweep>=0||!cloudMsg.isEmpty())progress=cloudMsg;if(minecraft.level!=null&&minecraft.player!=null)survey(minecraft);}
++      public void onClose(){if(sweep>=0)cloudStop("");if(zip!=null)finishImport();flush();super.onClose();}
 +      public boolean keyPressed(KeyEvent e){if(e.key()==77){onClose();return true;}return super.keyPressed(e);}
 +      public boolean mouseScrolled(double x,double y,double dx,double dy){zoom(dy>0?1:-1);return true;}
 +      public boolean mouseDragged(MouseButtonEvent e,double x,double y){cx-=x/scale;cz-=y/scale;return true;}
 +      public boolean mouseClicked(MouseButtonEvent e,boolean dbl){
 +         if(super.mouseClicked(e,dbl))return true;
-+         if(e.y()<24&&e.x()<85){
++         if(e.y()<24&&e.x()<85){if(sweep>=0)return true;cloudMsg="";
 +            if(zip!=null){finishImport();return true;}
 +            if(!minecraft.isLocalServer()||cave||!minecraft.level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD)){progress="Local surface only";return true;}
 +            waiting=true;EagRuntime.displayFileChooser(null,"zip");return true;
