@@ -760,7 +760,43 @@ public enum Classic {
    private static BlockPos minePos;
    private static int dummyId=-135799;
    private static net.minecraft.client.player.RemotePlayer dummy;
+   static final class TotemGate {
+      private boolean attempted, movingAttempt, retried, waiting;
+      private int quiet, present, stable;
+      void reset(){
+         attempted=movingAttempt=retried=waiting=false;
+         quiet=present=stable=0;
+      }
+      boolean ready(boolean empty,boolean hasSource,boolean moving,boolean manual){
+         if(manual){reset();quiet=8;return false;}
+         if(quiet>0){quiet--;return false;}
+         if(!empty){
+            stable=0;
+            if(++present>=30)reset();
+            return false;
+         }
+         present=0;
+         if(!hasSource){stable=0;return false;}
+         if(attempted){
+            waiting=true;
+            // Allow one delayed recovery from a transient correction, then wait for rest.
+            if(!retried){
+               if(++stable<10)return false;
+               retried=true;
+            }else{
+            if(!movingAttempt||moving){stable=0;return false;}
+            if(++stable<5)return false;
+            }
+         }
+         attempted=true;movingAttempt=moving;waiting=false;stable=0;quiet=5;
+         return true;
+      }
+      boolean waiting(){return waiting;}
+   }
+   static boolean autoTotem;
+   static int localPops;
    public static void popped(Entity e){
+      if(e==Minecraft.getInstance().player)localPops++;
       if(!PopChams.on&&!PopNotification.on)return;
       lastPop=e.getId();popUntil=tick+50;
       if(PopNotification.on)notice(e.getName().getString()+" used a totem");
@@ -807,7 +843,7 @@ public enum Classic {
          var e=target(mc,players,5);if(e!=null)aim(p,e.getEyePosition());
       }
       previousHurt=p.hurtTime;
-      if(SmartOffhand.on&&tick%10==0&&p.containerMenu==p.inventoryMenu&&p.inventoryMenu.getCarried().isEmpty()){
+      if(!autoTotem&&SmartOffhand.on&&tick%10==0&&p.containerMenu==p.inventoryMenu&&p.inventoryMenu.getCarried().isEmpty()){
          boolean low=p.getHealth()<=10;
          var off=p.getOffhandItem();
          if(off.isEmpty()||low&&off.is(Items.SHIELD)){

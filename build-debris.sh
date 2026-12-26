@@ -798,7 +798,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,907 @@
+@@ -0,0 +1,922 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -876,7 +876,10 @@ index 00000000..79aaf551
 +   public static boolean flight,water,safe,bridge,noFog;
 +   boolean fps,right=true,tint=true,chests,equip,crystal,sorting,diagonal=true;
 +   private String scope="",note="";
-+   private int noteTicks,swapDelay,scale=3;
++   private int noteTicks,scale=3;
++   private final Classic.TotemGate totemGate=new Classic.TotemGate();
++   private Object totemPlayer;
++   private int seenPops;
 +   private int stripe;
 +   private final String[] names={"X-ray","Zoom","Fullbright","Freecam","Atlas","Waypoint","Armor HUD","Auto tool","Auto totem","Fly","Sprint","Sneak","XYZ","Kill Aura","Auto armor","Auto crystal","Jesus","Safe walk","Bridger","FPS","Chests","No fog","Sort bag","Banners","Death pins","Hide lava","Fire res"};
 +   private final int[] keys={88,67,66,0,77,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
@@ -980,7 +983,7 @@ index 00000000..79aaf551
 +         case 5 -> atlas.create(mc);
 +         case 6 -> armor=!armor;
 +         case 7 -> tool=!tool;
-+         case 8 -> totem=!totem;
++         case 8 -> {totem=!totem;totemGate.reset();}
 +         case 9 -> flight=!flight;
 +         case 14 -> equip=!equip;
 +         case 15 -> crystal=!crystal;
@@ -1028,12 +1031,19 @@ index 00000000..79aaf551
 +      }
 +      if(p.isSpectator()||p.isUsingItem()||p.containerMenu!=p.inventoryMenu)return;
 +      var inv=p.getInventory();
-+      if(swapDelay>0)swapDelay--;
-+      if(totem&&swapDelay==0&&p.getOffhandItem().isEmpty()&&p.inventoryMenu.getCarried().isEmpty()){
-+         for(int i=0;i<36;i++)if(inv.getItem(i).is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)){
-+            mc.gameMode.handleContainerInput(p.inventoryMenu.containerId,i<9?36+i:i,40,net.minecraft.world.inventory.ContainerInput.SWAP,p);
-+            swapDelay=15;break;
++      if(totem){
++         boolean empty=p.getOffhandItem().isEmpty();
++         int source=-1;
++         if(empty)for(int i=0;i<36;i++)if(inv.getItem(i).is(Items.TOTEM_OF_UNDYING)){source=i;break;}
++         boolean moving=p.isSwimming()||opt.keyUp.isDown()||opt.keyDown.isDown()||opt.keyLeft.isDown()||opt.keyRight.isDown()
++               ||opt.keyJump.isDown()||p.getDeltaMovement().horizontalDistanceSqr()>0.0004;
++         boolean blocked=opt.keySwapOffhand.isDown()||!p.inventoryMenu.getCarried().isEmpty();
++         boolean waiting=totemGate.waiting();
++         if(totemGate.ready(empty,source>=0,moving,blocked)){
++            mc.gameMode.handleContainerInput(p.inventoryMenu.containerId,source<9?36+source:source,40,net.minecraft.world.inventory.ContainerInput.SWAP,p);
++            return;
 +         }
++         if(!waiting&&totemGate.waiting())notifyUser("Totem swap reverted");
 +      }
 +      extra(mc);
 +      if(tool&&opt.keyAttack.isDown()&&mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
@@ -1186,6 +1196,10 @@ index 00000000..79aaf551
 +         session=mc.level; if(session!=null)loadMarks(mc);
 +      }
 +      if(p!=null&&mc.level!=null)atlas.tick(mc);
++      if(!totem||p!=totemPlayer||seenPops!=Classic.localPops||p==null||!p.isAlive()){
++         totemGate.reset();totemPlayer=p;seenPops=Classic.localPops;
++      }
++      Classic.autoTotem=totem;
 +      Classic.update(mc,players);
 +      if(mc.level==null||mc.player==null)return;
 +      sample(mc);assist(mc);
@@ -1214,6 +1228,7 @@ index 00000000..79aaf551
 +      for(Ore o:selected)for(Block b:o.blocks)lookup.put(b,o);
 +   }
 +   void clear(){
++      totemGate.reset();totemPlayer=null;Classic.autoTotem=false;
 +      if(session!=null||world!=null){
 +         Classic.clear();camera=null;zoom=1;atlas.flush();boxes.clear();flight=bridge=sorting=crystal=false;session=world=null;masked=Collections.emptySet();aura=players=false;reset();
 +      }
