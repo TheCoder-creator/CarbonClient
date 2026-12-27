@@ -798,7 +798,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,922 @@
+@@ -0,0 +1,928 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -872,6 +872,7 @@ index 00000000..79aaf551
 +   public static int zoom=1;
 +   public static boolean bright;
 +   private boolean armor=true,map,tool,totem,loaded;
++   final CarbonPlans plans=new CarbonPlans();
 +   final CarbonAtlas atlas=new CarbonAtlas();
 +   public static boolean flight,water,safe,bridge,noFog;
 +   boolean fps,right=true,tint=true,chests,equip,crystal,sorting,diagonal=true;
@@ -962,6 +963,7 @@ index 00000000..79aaf551
 +   boolean key(Minecraft mc,int code){
 +      if(!loaded)restore();
 +      if(code<=0||mc.player==null)return false;
++      if(code==75){plans.open(mc);return true;}
 +      for(Classic c:Classic.all)if(c.key==code){
 +         c.toggle(mc);notifyUser(c.name()+(c==Classic.EasyPearl||c==Classic.QuickPerspectiveSwap?"":c.on?" ON":" OFF"));return true;
 +      }
@@ -1200,6 +1202,7 @@ index 00000000..79aaf551
 +         totemGate.reset();totemPlayer=p;seenPops=Classic.localPops;
 +      }
 +      Classic.autoTotem=totem;
++      plans.tick(mc,scope);
 +      Classic.update(mc,players);
 +      if(mc.level==null||mc.player==null)return;
 +      sample(mc);assist(mc);
@@ -1228,6 +1231,7 @@ index 00000000..79aaf551
 +      for(Ore o:selected)for(Block b:o.blocks)lookup.put(b,o);
 +   }
 +   void clear(){
++      plans.leave();
 +      totemGate.reset();totemPlayer=null;Classic.autoTotem=false;
 +      if(session!=null||world!=null){
 +         Classic.clear();camera=null;zoom=1;atlas.flush();boxes.clear();flight=bridge=sorting=crystal=false;session=world=null;masked=Collections.emptySet();aura=players=false;reset();
@@ -1453,7 +1457,8 @@ index 00000000..79aaf551
 +         top=Math.max(0,Math.min(height-bottom()-36,(height-bottom()-36)/2+offY));
 +         if(detail!=null){context();return;}
 +         String[] tabs={"X-ray","Terrain","Combat","Utility","Visual","Keys","Movement","HUD + Boost"};
-+         for(int i=0;i<tabs.length;i++){int id=i;row(10,33+i*20,90,tabs[i],page==i,0,()->change(id));}
++         for(int i=0;i<tabs.length;i++){int id=i;row(10,30+i*18,90,tabs[i],page==i,0,()->change(id));}
++         row(10,174,90,"Schematics",false,0,()->plans.open(minecraft));
 +         if(page>=2){listControls();return;}
 +         if(page==0){
 +            row(110,39,188,"X-ray",world!=null,MINT,()->toggle(minecraft));
@@ -1568,6 +1573,7 @@ index 00000000..79aaf551
 +   void draw(Minecraft mc,GuiGraphicsExtractor g){
 +      if(mc.player==null)return;
 +      hud(mc,g);
++      plans.draw(mc,g);
 +      if(coordinates){
 +         BlockPos pos=mc.player.blockPosition();
 +         g.text(mc.font,"XYZ  "+pos.getX()+"  "+pos.getY()+"  "+pos.getZ(),6,19,0xFFE3EBF4);
@@ -2607,6 +2613,7 @@ index 13b18e56..9790b741 100644
  
  }
 PATCH
+cp "$dest/../CarbonPlans.java" game/src/main/java/net/minecraft/client/gui/CarbonPlans.java
 cp "$dest/../Classic.java" game/src/main/java/net/minecraft/client/gui/Classic.java
 git diff --check
 npm ci --ignore-scripts
