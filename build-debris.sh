@@ -1231,7 +1231,7 @@ index 00000000..79aaf551
 +      for(Ore o:selected)for(Block b:o.blocks)lookup.put(b,o);
 +   }
 +   void clear(){
-+      plans.leave();
++      plans.leave(); try{net.lax1dude.eaglercraft.v1_8.EagRuntime.setStorage("voice.end",new byte[]{1});}catch(Exception ignored){}
 +      totemGate.reset();totemPlayer=null;Classic.autoTotem=false;
 +      if(session!=null||world!=null){
 +         Classic.clear();camera=null;zoom=1;atlas.flush();boxes.clear();flight=bridge=sorting=crystal=false;session=world=null;masked=Collections.emptySet();aura=players=false;reset();
@@ -2612,6 +2612,32 @@ index 13b18e56..9790b741 100644
  	}
  
  }
+diff --git a/game/src/main/java/net/minecraft/client/gui/screens/PauseScreen.java b/game/src/main/java/net/minecraft/client/gui/screens/PauseScreen.java
+--- a/game/src/main/java/net/minecraft/client/gui/screens/PauseScreen.java
++++ b/game/src/main/java/net/minecraft/client/gui/screens/PauseScreen.java
+@@ -73,6 +73,22 @@
+    protected void init() {
+       if (this.showPauseMenu) {
+          this.createPauseMenu();
++         this.addRenderableWidget(Button.builder(Component.literal("Voice Chat"), button -> {
++            var server=this.minecraft.getCurrentServer();
++            String address=this.minecraft.isLocalServer()||server==null?"":server.ip;
++            int end=address.length();
++            for(char marker:new char[]{'?','#'}){int i=address.indexOf(marker);if(i>=0)end=Math.min(end,i);}
++            String id=address.substring(0,end);
++            if(id.contains("@"))id=id.substring(id.lastIndexOf('@')+1);
++            String nick=this.minecraft.player==null?"":this.minecraft.player.getName().getString();
++            try{
++               var runtime=net.lax1dude.eaglercraft.v1_8.EagRuntime.getStorage("voice.online");
++               if(runtime==null||runtime.length!=8||Math.abs(java.nio.ByteBuffer.wrap(runtime).getLong()-System.currentTimeMillis())>15000L){
++                  button.setMessage(Component.literal("Use web client"));return;
++               }
++               net.lax1dude.eaglercraft.v1_8.EagRuntime.setStorage("voice.open",(nick+"\n"+id).getBytes(java.nio.charset.StandardCharsets.UTF_8));
++            }catch(Exception ignored){button.setMessage(Component.literal("Use web client"));}
++         }).bounds(5,23,88,18).build());
+       }
+ 
+       int textWidth = this.font.width(this.title);
 PATCH
 cp "$dest/../CarbonPlans.java" game/src/main/java/net/minecraft/client/gui/CarbonPlans.java
 cp "$dest/../Classic.java" game/src/main/java/net/minecraft/client/gui/Classic.java
