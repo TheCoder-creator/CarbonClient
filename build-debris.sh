@@ -798,7 +798,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,928 @@
+@@ -0,0 +1,981 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -1226,7 +1226,7 @@ index 00000000..79aaf551
 +      }
 +   }
 +   private void reset(){
-+      cells.clear();found.clear();shown.clear();current=limit=0;next=rescan=0;
++      oreCache.clear();cells.clear();found.clear();shown.clear();current=limit=0;next=rescan=0;
 +      lookup.clear();
 +      for(Ore o:selected)for(Block b:o.blocks)lookup.put(b,o);
 +   }
@@ -1539,35 +1539,75 @@ index 00000000..79aaf551
 +      }
 +      cells.sort(Comparator.comparingDouble(Cell::minDistance));
 +   }
++   private static final int XR_DELAY=90;
++   private record CachedSection(Object source,long expires,int[] indices) {}
++   private final Map<BlockPos,CachedSection> oreCache=new java.util.HashMap<>();
++   private final int[] scratch=new int[4096];
++
++   private boolean valid(Hit hit){
++      return world.hasChunkAt(hit.pos)&&lookup.get(world.getBlockState(hit.pos).getBlock())==hit.ore;
++   }
++   private void offerHit(List<Hit> list,BlockPos pos,Ore ore,double distance){
++      int i=0;
++      while(i<list.size()&&list.get(i).distance<=distance)i++;
++      if(i>=MAX)return;
++      for(Hit old:list)if(old.pos.equals(pos))return;
++      list.add(i,new Hit(pos,ore,distance));
++      if(list.size()>MAX)list.remove(MAX);
++   }
 +   private void scan(Vec3 eye,long now){
-+      if(lookup.isEmpty()||now<rescan)return;
-+      if(cells.isEmpty()||anchor.distanceToSqr(eye)>256)begin(eye);
-+      int budget=3,visited=0;
-+      while(current<cells.size()&&budget>0&&visited++<48){
++      if(lookup.isEmpty())return;
++      for(int i=shown.size()-1;i>=0;i--)if(!valid(shown.get(i))){
++         shown.remove(i);
++         rescan=0;
++      }
++      limit=Math.min(limit,shown.size());
++      if(now<rescan)return;
++      if(cells.isEmpty()||anchor.distanceToSqr(eye)>256){
++         begin(eye);
++         oreCache.values().removeIf(entry->entry.expires<=now);
++         for(Hit hit:shown){
++            BlockPos p=hit.pos;
++            if(Math.abs((p.getX()>>4)-(((int)Math.floor(eye.x))>>4))<=3
++               &&Math.abs((p.getZ()>>4)-(((int)Math.floor(eye.z))>>4))<=3)
++               offerHit(found,p,hit.ore,anchor.distanceToSqr(Vec3.atCenterOf(p)));
++         }
++      }
++      for(int i=found.size()-1;i>=0;i--)if(!valid(found.get(i)))found.remove(i);
++      long deadline=net.minecraft.util.Util.getNanos()+1500000L;
++      int budget=8,visited=0;
++      while(current<cells.size()&&budget>0&&visited<160){
++         if(visited++>0&&net.minecraft.util.Util.getNanos()>=deadline)break;
 +         Cell c=cells.get(current++);
 +         if(found.size()==MAX&&c.minDistance>found.get(MAX-1).distance){current=cells.size();break;}
 +         var chunk=world.getChunkSource().getChunk(c.x,c.z,net.minecraft.world.level.chunk.status.ChunkStatus.FULL,false);
 +         if(chunk==null)continue;
 +         var section=chunk.getSection(c.y-world.getMinSectionY());
 +         if(section.hasOnlyAir()||!section.maybeHas(s->lookup.containsKey(s.getBlock())))continue;
-+         budget--;
-+         for(int j=0;j<4096;j++){
++         BlockPos key=new BlockPos(c.x,c.y,c.z);
++         CachedSection cached=oreCache.get(key);
++         if(cached==null||cached.source!=section||cached.expires<=now){
++            budget--;
++            int count=0;
++            for(int j=0;j<4096;j++)
++               if(lookup.containsKey(section.getBlockState(j&15,j>>8,(j>>4)&15).getBlock()))scratch[count++]=j;
++            cached=new CachedSection(section,now+900,java.util.Arrays.copyOf(scratch,count));
++            oreCache.put(key,cached);
++         }
++         for(int j:cached.indices){
 +            int x=j&15,z=(j>>4)&15,y=j>>8;
 +            Ore o=lookup.get(section.getBlockState(x,y,z).getBlock());
 +            if(o==null)continue;
 +            x+=16*c.x;y+=16*c.y;z+=16*c.z;
 +            double d=anchor.distanceToSqr(x+.5,y+.5,z+.5);
-+            int i=0;
-+            while(i<found.size()&&found.get(i).distance<=d)i++;
-+            if(i<MAX){
-+               found.add(i,new Hit(new BlockPos(x,y,z),o,d));
-+               if(found.size()>MAX)found.remove(MAX);
-+            }
++            if(found.size()<MAX||d<found.get(MAX-1).distance)
++               offerHit(found,new BlockPos(x,y,z),o,d);
 +         }
 +      }
++      shown.clear();shown.addAll(found);
++      limit=Math.min(limit,shown.size());
 +      if(current>=cells.size()){
-+         shown.clear();shown.addAll(found);cells.clear();
-+         limit=Math.min(limit,shown.size());rescan=now+400;
++         cells.clear();rescan=now+XR_DELAY;
 +      }
 +   }
 +   void draw(Minecraft mc,GuiGraphicsExtractor g){
@@ -1583,25 +1623,38 @@ index 00000000..79aaf551
 +      if(world!=mc.level){clear();return;}
 +      long now=net.minecraft.util.Util.getMillis();
 +      scan(mc.player.getEyePosition(),now);
-+      if(limit<shown.size()&&now>=next){limit++;next=now+350;}
++      if(limit<shown.size()&&now>=next){limit++;next=now+XR_DELAY;}
 +      var camera=mc.gameRenderer.mainCamera();
 +      Vec3 eye=camera.position(),forward=new Vec3(camera.forwardVector());
 +      int w=g.guiWidth(),h=g.guiHeight();
 +      int[] ys=new int[MAX];
 +      for(int i=0;i<limit;i++){
 +         Hit hit=shown.get(i);
-+         if(!world.hasChunkAt(hit.pos)||lookup.get(world.getBlockState(hit.pos).getBlock())!=hit.ore)continue;
-+         Vec3 p=Vec3.atCenterOf(hit.pos);
-+         if(p.subtract(eye).dot(forward)<=0.05)continue;
-+         Vec3 ndc=mc.gameRenderer.projectPointToScreen(p);
-+         if(Math.abs(ndc.x)>1||Math.abs(ndc.y)>1)continue;
-+         int sx=(int)((1+ndc.x)*w/2),sy=(int)((1-ndc.y)*h/2);
++         Vec3 p=Vec3.atCenterOf(hit.pos),delta=p.subtract(eye);
++         double depth=delta.dot(forward);
++         Vec3 ndc=depth>0.05?mc.gameRenderer.projectPointToScreen(p):null;
++         int sx,sy;
++         if(ndc!=null&&Math.abs(ndc.x)<=1&&Math.abs(ndc.y)<=1){
++            sx=(int)((1+ndc.x)*w/2);sy=(int)((1-ndc.y)*h/2);
++         }else{
++            double dx=-delta.dot(new Vec3(camera.leftVector()));
++            double dy=-delta.dot(new Vec3(camera.upVector()));
++            if(depth<=0)dy+=Math.max(.01,-depth);
++            if(Math.abs(dx)+Math.abs(dy)<.001)dy=1;
++            double scale=1/Math.max(Math.abs(dx)/Math.max(1,w/2-10),Math.abs(dy)/Math.max(1,h/2-30));
++            sx=w/2+(int)(dx*scale);sy=h/2+(int)(dy*scale);
++            for(int step=5;step<=9;step++){
++               double norm=Math.max(Math.abs(dx),Math.abs(dy));
++               int ax=sx+(int)(step*dx/norm),ay=sy+(int)(step*dy/norm);
++               g.fill(ax-1,ay-1,ax+2,ay+2,hit.ore.color);
++            }
++         }
 +         int color=hit.ore.color;
 +         g.fill(sx-4,sy-4,sx+5,sy+5,0xCC16131D);
 +         g.fill(sx-2,sy-2,sx+3,sy+3,color);
 +         String text=hit.ore.label+" "+(int)eye.distanceTo(p)+"m";
 +         int tx=Math.max(2,Math.min(w-mc.font.width(text)-3,sx+7)),ty=Math.max(18,sy-4);
-+         for(int j=0;j<i;j++)if(ys[j]>0&&Math.abs(ty-ys[j])<11){ty=ys[j]+11;j=-1;}
++         for(int j=0;j<i;j++)if(ys[j]>0&&Math.abs(ty-ys[j])<11){ty=ys[j]+(sy>h/2?-11:11);j=-1;}
 +         ys[i]=ty;
 +         if(ty<h-9)g.text(mc.font,text,tx,ty,color);
 +      }
