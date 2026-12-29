@@ -798,7 +798,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,981 @@
+@@ -0,0 +1,1130 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -963,6 +963,7 @@ index 00000000..79aaf551
 +   boolean key(Minecraft mc,int code){
 +      if(!loaded)restore();
 +      if(code<=0||mc.player==null)return false;
++      if(duel&&code==295){stopDuel();notifyUser("PvP Bot stopped");return true;}
 +      if(code==75){plans.open(mc);return true;}
 +      for(Classic c:Classic.all)if(c.key==code){
 +         c.toggle(mc);notifyUser(c.name()+(c==Classic.EasyPearl||c==Classic.QuickPerspectiveSwap?"":c.on?" ON":" OFF"));return true;
@@ -1047,6 +1048,7 @@ index 00000000..79aaf551
 +         }
 +         if(!waiting&&totemGate.waiting())notifyUser("Totem swap reverted");
 +      }
++      if(duel)return;
 +      extra(mc);
 +      if(tool&&opt.keyAttack.isDown()&&mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
 +            &&hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK&&!p.isCreative()){
@@ -1189,6 +1191,147 @@ index 00000000..79aaf551
 +      }
 +   }
 +
++   // Session-only. The server must explicitly sync this objective to participating clients.
++   private enum DuelMode { Classic, Crystal }
++   private enum Style {
++      Balanced(2.35,10), Aggressive(1.8,7), Defensive(2.7,14);
++      final double spacing;
++      final int healAt;
++      Style(double spacing,int healAt){this.spacing=spacing;this.healAt=healAt;}
++   }
++   private DuelMode duelMode=DuelMode.Classic;
++   private Style style=Style.Balanced;
++   private boolean duel,eating;
++   private int originalSlot,attacks,healAfter,crystalAfter;
++   private String phase="Ready";
++   private final Set<net.minecraft.client.KeyMapping> held=new HashSet<>();
++   private net.minecraft.client.player.LocalPlayer fighter;
++   private boolean permitted(Minecraft mc){
++      return mc.level!=null&&(privateGame(mc)||mc.level.getScoreboard().getObjective("carbon_duels")!=null);
++   }
++   private void press(net.minecraft.client.KeyMapping key){
++      if(!key.isDown()){key.setDown(true);held.add(key);}
++   }
++   private void releaseKeys(){
++      for(var k:held)k.setDown(false);
++      held.clear();
++   }
++   private void stopDuel(){
++      releaseKeys();
++      if(fighter!=null)fighter.getInventory().setSelectedSlot(originalSlot);
++      fighter=null;duel=eating=false;
++   }
++   private void toggleDuel(Minecraft mc){
++      if(duel){stopDuel();notifyUser("PvP Bot stopped");return;}
++      if(mc.player==null||!permitted(mc)){
++         notifyUser("Needs a private world or carbon_duels enabled by server");return;
++      }
++      fighter=mc.player;originalSlot=fighter.getInventory().getSelectedSlot();
++      attacks=healAfter=crystalAfter=0;duel=true;phase="Ready";
++   }
++   private void aimAt(Vec3 point){
++      Vec3 d=point.subtract(fighter.getEyePosition());
++      fighter.setYRot((float)Math.toDegrees(Math.atan2(-d.x,d.z)));
++      fighter.setXRot((float)-Math.toDegrees(Math.atan2(d.y,Math.hypot(d.x,d.z))));
++   }
++   private boolean stepSafe(Minecraft mc,int forward,int left){
++      var p=fighter;
++      double a=Math.toRadians(p.getYRot());
++      double x=left*Math.cos(a)-forward*Math.sin(a),z=forward*Math.cos(a)+left*Math.sin(a);
++      double scale=.85/Math.max(1,Math.hypot(x,z));
++      var box=p.getBoundingBox().move(x*scale,0,z*scale);
++      if(!mc.level.noCollision(p,box))return false;
++      var foot=BlockPos.containing(box.getCenter().x,box.minY+.05,box.getCenter().z);
++      var ground=mc.level.getBlockState(foot.below());
++      var space=mc.level.getBlockState(foot);
++      return ground.isFaceSturdy(mc.level,foot.below(),Direction.UP)&&!ground.is(Blocks.MAGMA_BLOCK)
++         &&space.getFluidState().isEmpty()&&!space.is(Blocks.FIRE)&&!space.is(Blocks.SOUL_FIRE);
++   }
++   private void steer(Minecraft mc,double range,boolean retreat){
++      int f=retreat||range<style.spacing-.35?-1:range>style.spacing+.25?1:0;
++      int s=(fighter.tickCount/16%2==0?1:-1);
++      if(f!=0&&stepSafe(mc,f,0)){
++         press(f>0?mc.options.keyUp:mc.options.keyDown);
++         if(range>3.6||!stepSafe(mc,f,s))return;
++      }else if(!stepSafe(mc,0,s)){
++         s=-s;
++         if(!stepSafe(mc,0,s))return;
++      }
++      press(s>0?mc.options.keyLeft:mc.options.keyRight);
++   }
++   private boolean burst(Minecraft mc,net.minecraft.world.entity.LivingEntity e,int slot){
++      var p=fighter;var w=mc.level;
++      if(p.tickCount<crystalAfter)return false;
++      for(var c:w.getEntitiesOfClass(net.minecraft.world.entity.boss.enderdragon.EndCrystal.class,e.getBoundingBox().inflate(3))){
++         if(p.distanceTo(c)>e.distanceTo(c)+1&&p.isWithinEntityInteractionRange(c,0.0)&&p.hasLineOfSight(c)){
++            aimAt(c.position());mc.gameMode.attack(p,c);p.swing(InteractionHand.MAIN_HAND);
++            attacks++;crystalAfter=p.tickCount+6;phase="Detonate";return true;
++         }
++      }
++      if(slot<0)return false;
++      BlockPos base=e.blockPosition().below();
++      for(var b:BlockPos.betweenClosed(base.offset(-2,0,-2),base.offset(2,0,2))){
++         var state=w.getBlockState(b);
++         if(!(state.is(Blocks.OBSIDIAN)||state.is(Blocks.BEDROCK))||!w.isEmptyBlock(b.above())||!w.isEmptyBlock(b.above(2)))continue;
++         Vec3 point=Vec3.atBottomCenterOf(b.above());
++         if(p.position().distanceTo(point)<=e.position().distanceTo(point)+1
++            ||p.getEyePosition().distanceTo(point)>p.blockInteractionRange()
++            ||!w.getEntities(p,new net.minecraft.world.phys.AABB(b.above()).expandTowards(0,1,0)).isEmpty())continue;
++         aimAt(point);p.getInventory().setSelectedSlot(slot);
++         if(useFace(mc,b.immutable(),Direction.UP)){
++            p.swing(InteractionHand.MAIN_HAND);phase="Place crystal";crystalAfter=p.tickCount+4;return true;
++         }
++      }
++      return false;
++   }
++   private void fight(Minecraft mc){
++      releaseKeys();
++      var p=fighter;
++      if(p==null||mc.gameMode==null||mc.player!=p||!permitted(mc)||!p.isAlive()||p.isSpectator()||camera!=null){
++         stopDuel();return;
++      }
++      if(mc.gui.screen()!=null||mc.isPaused()||!mc.isWindowActive()||p.containerMenu!=p.inventoryMenu||p.isPassenger()){
++         eating=false;phase="Paused";return;
++      }
++      if(eating&&p.isUsingItem()){press(mc.options.keyUse);phase="Healing";return;}
++      eating=false;
++      if(p.isUsingItem()||mc.options.keyUse.isDown()||mc.options.keyAttack.isDown()){phase="Manual";return;}
++      var inv=p.getInventory();
++      int sword=-1,apple=-1,end=-1;
++      for(int i=0;i<9;i++){
++         var item=inv.getItem(i);
++         if(item.is(net.minecraft.tags.ItemTags.SWORDS)&&sword<0)sword=i;
++         if(item.is(Items.GOLDEN_APPLE))apple=i;
++         if(item.is(Items.END_CRYSTAL))end=i;
++      }
++      net.minecraft.world.entity.LivingEntity target=null;
++      double best=12*12;
++      for(var e:mc.level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,p.getBoundingBox().inflate(12))){
++         if(e==p||!e.isAlive()||e.isSpectator()||!e.isAttackable()||p.isAlliedTo(e)||!Classic.valid(mc,e))continue;
++         if(e instanceof net.minecraft.world.entity.player.Player other){
++            if(!players||other.isCreative())continue;
++         }else if(!(e instanceof net.minecraft.world.entity.monster.Enemy))continue;
++         double d=p.distanceToSqr(e);
++         if(d<best&&p.hasLineOfSight(e)){target=e;best=d;}
++      }
++      if(target==null){phase="Searching";return;}
++      aimAt(target.getEyePosition());
++      if(p.getHealth()<=style.healAt&&apple>=0&&p.tickCount>=healAfter){
++         inv.setSelectedSlot(apple);
++         if(mc.gameMode.useItem(p,InteractionHand.MAIN_HAND).consumesAction()){
++            eating=true;press(mc.options.keyUse);healAfter=p.tickCount+100;phase="Healing";return;
++         }
++      }
++      double range=Math.sqrt(best);
++      if(duelMode==DuelMode.Crystal&&range<6&&p.getHealth()>style.healAt&&burst(mc,target,end))return;
++      steer(mc,range,p.getHealth()<=4);
++      phase=range>3?"Approach":"Strafe";
++      if(sword>=0)inv.setSelectedSlot(sword);
++      else if(inv.getSelectedSlot()==end)inv.setSelectedSlot(originalSlot);
++      if(p.isWithinEntityInteractionRange(target,0.0)&&p.getAttackStrengthScale(0)>=.99f){
++         mc.gameMode.attack(p,target);p.swing(InteractionHand.MAIN_HAND);attacks++;phase="Strike";
++      }
++   }
 +   void tick(Minecraft mc){
 +      if(!loaded)restore();
 +      var p=mc.player;
@@ -1203,6 +1346,7 @@ index 00000000..79aaf551
 +      }
 +      Classic.autoTotem=totem;
 +      plans.tick(mc,scope);
++      if(duel){if(p!=null&&mc.level!=null&&camera==null)assist(mc);fight(mc);return;}
 +      Classic.update(mc,players);
 +      if(mc.level==null||mc.player==null)return;
 +      sample(mc);assist(mc);
@@ -1231,6 +1375,7 @@ index 00000000..79aaf551
 +      for(Ore o:selected)for(Block b:o.blocks)lookup.put(b,o);
 +   }
 +   void clear(){
++      stopDuel();
 +      plans.leave(); try{net.lax1dude.eaglercraft.v1_8.EagRuntime.setStorage("voice.end",new byte[]{1});}catch(Exception ignored){}
 +      totemGate.reset();totemPlayer=null;Classic.autoTotem=false;
 +      if(session!=null||world!=null){
@@ -1360,6 +1505,9 @@ index 00000000..79aaf551
 +         switch(page){
 +            case 7 -> boost();
 +            case 2 -> {
++               entry("PvP Bot",duel,permitted(minecraft)?"F6 stops the bot":"Private world or carbon_duels required",()->toggleDuel(minecraft));
++               entry("Mode: "+duelMode,false,"Classic or Crystal",()->duelMode=duelMode==DuelMode.Classic?DuelMode.Crystal:DuelMode.Classic);
++               entry("Style: "+style,false,"Cycle combat spacing and healing",()->style=Style.values()[(style.ordinal()+1)%Style.values().length]);
 +               mod(13,aura);entry("Include players",players,"Allow player targets",()->players=!players);
 +               mod(14,equip);mod(15,crystal);mod(8,totem);
 +            }
@@ -1618,7 +1766,8 @@ index 00000000..79aaf551
 +         BlockPos pos=mc.player.blockPosition();
 +         g.text(mc.font,"XYZ  "+pos.getX()+"  "+pos.getY()+"  "+pos.getZ(),6,19,0xFFE3EBF4);
 +      }
-+      if(aura)g.text(mc.font,"Kill Aura",6,32,0xFFFFB066);
++      if(duel)g.text(mc.font,duelMode+" / "+phase+" / "+attacks+" attacks / F6 stop",6,45,0xFF69F3D4);
++      if(!duel&&aura)g.text(mc.font,"Kill Aura",6,32,0xFFFFB066);
 +      if(world==null)return;
 +      if(world!=mc.level){clear();return;}
 +      long now=net.minecraft.util.Util.getMillis();
