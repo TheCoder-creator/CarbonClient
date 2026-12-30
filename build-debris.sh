@@ -798,7 +798,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,1130 @@
+@@ -0,0 +1,1127 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -1191,7 +1191,7 @@ index 00000000..79aaf551
 +      }
 +   }
 +
-+   // Session-only. The server must explicitly sync this objective to participating clients.
++   // Activation lasts only for the current session.
 +   private enum DuelMode { Classic, Crystal }
 +   private enum Style {
 +      Balanced(2.35,10), Aggressive(1.8,7), Defensive(2.7,14);
@@ -1206,9 +1206,6 @@ index 00000000..79aaf551
 +   private String phase="Ready";
 +   private final Set<net.minecraft.client.KeyMapping> held=new HashSet<>();
 +   private net.minecraft.client.player.LocalPlayer fighter;
-+   private boolean permitted(Minecraft mc){
-+      return mc.level!=null&&(privateGame(mc)||mc.level.getScoreboard().getObjective("carbon_duels")!=null);
-+   }
 +   private void press(net.minecraft.client.KeyMapping key){
 +      if(!key.isDown()){key.setDown(true);held.add(key);}
 +   }
@@ -1223,8 +1220,8 @@ index 00000000..79aaf551
 +   }
 +   private void toggleDuel(Minecraft mc){
 +      if(duel){stopDuel();notifyUser("PvP Bot stopped");return;}
-+      if(mc.player==null||!permitted(mc)){
-+         notifyUser("Needs a private world or carbon_duels enabled by server");return;
++      if(mc.player==null||mc.level==null){
++         notifyUser("Join a world first");return;
 +      }
 +      fighter=mc.player;originalSlot=fighter.getInventory().getSelectedSlot();
 +      attacks=healAfter=crystalAfter=0;duel=true;phase="Ready";
@@ -1287,7 +1284,7 @@ index 00000000..79aaf551
 +   private void fight(Minecraft mc){
 +      releaseKeys();
 +      var p=fighter;
-+      if(p==null||mc.gameMode==null||mc.player!=p||!permitted(mc)||!p.isAlive()||p.isSpectator()||camera!=null){
++      if(p==null||mc.gameMode==null||mc.player!=p||mc.level==null||!p.isAlive()||p.isSpectator()||camera!=null){
 +         stopDuel();return;
 +      }
 +      if(mc.gui.screen()!=null||mc.isPaused()||!mc.isWindowActive()||p.containerMenu!=p.inventoryMenu||p.isPassenger()){
@@ -1505,7 +1502,7 @@ index 00000000..79aaf551
 +         switch(page){
 +            case 7 -> boost();
 +            case 2 -> {
-+               entry("PvP Bot",duel,permitted(minecraft)?"F6 stops the bot":"Private world or carbon_duels required",()->toggleDuel(minecraft));
++               entry("PvP Bot",duel,"F6 stops the bot. Follow server rules.",()->toggleDuel(minecraft));
 +               entry("Mode: "+duelMode,false,"Classic or Crystal",()->duelMode=duelMode==DuelMode.Classic?DuelMode.Crystal:DuelMode.Classic);
 +               entry("Style: "+style,false,"Cycle combat spacing and healing",()->style=Style.values()[(style.ordinal()+1)%Style.values().length]);
 +               mod(13,aura);entry("Include players",players,"Allow player targets",()->players=!players);
@@ -2109,7 +2106,7 @@ index 8fd77521..c83fed98 100644
 +      graphics.pose().scale(2.0f,2.0f);
 +      graphics.centeredText(this.font,"CarbonClient",0,0,0xfff0fcff);
 +      graphics.pose().popMatrix();
-+      graphics.centeredText(this.font,"E C L I P S E    /    V6",center,titleY+26,0xff45def4);
++      graphics.centeredText(this.font,"E C L I P S E    /    V7",center,titleY+26,0xff45def4);
 +      graphics.centeredText(this.font,"[ * ] Settings    [ M ] Atlas",center,titleY+43,0xffbacada);
 +      graphics.fill(center-26,titleY+57,center+26,titleY+58,0xff44dbea);
        super.extractRenderState(graphics, mouseX, mouseY, a);
@@ -2845,7 +2842,7 @@ cp "$dest/../CarbonPlans.java" game/src/main/java/net/minecraft/client/gui/Carbo
 cp "$dest/../Classic.java" game/src/main/java/net/minecraft/client/gui/Classic.java
 git diff --check
 npm ci --ignore-scripts
-sed -i "s/<title>.*<\/title>/<title>CarbonClient v6 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
+sed -i "s/<title>.*<\/title>/<title>CarbonClient V7 - 26.2<\/title>/" target_teavm_wasm_gc/src/web/index.html
 # The pinned source ships neither external audio archive. Keep the server,
 # remove the missing audio from the browser manifest and skip music export.
 sed -i '/{ url: "sounds\.epk/d' target_teavm_wasm_gc/src/web/index.html
