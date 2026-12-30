@@ -798,7 +798,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,1219 @@
+@@ -0,0 +1,1369 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -901,7 +901,7 @@ index 00000000..79aaf551
 +      write("carbon.v6.style",""+theme);write("carbon.v6.hud",combatHud?"on":"off");
 +      write("carbon.v6.fav",String.join(";",favorites));
 +      StringBuilder b=new StringBuilder();
-+      for(boolean f:new boolean[]{autoSprint,coordinates,focus,armor,map,tool,totem,bright,
++      for(boolean f:new boolean[]{autoSprint,coordinates,focus,armor,map,tool,mining?previousTotem:totem,bright,
 +         terrain.contains(Blocks.STONE),terrain.contains(Blocks.DEEPSLATE),terrain.contains(Blocks.NETHERRACK)})
 +         b.append(f?'1':'0');
 +      for(Ore o:Ore.values())b.append(selected.contains(o)?'1':'0');
@@ -963,6 +963,7 @@ index 00000000..79aaf551
 +   boolean key(Minecraft mc,int code){
 +      if(!loaded)restore();
 +      if(code<=0||mc.player==null)return false;
++      if(mining&&code==295){endMine(mc,"Stopped",false);return true;}
 +      if(duel&&code==295){stopDuel();notifyUser("PvP Bot stopped");return true;}
 +      if(code==75){plans.open(mc);return true;}
 +      for(Classic c:Classic.all)if(c.key==code){
@@ -986,7 +987,7 @@ index 00000000..79aaf551
 +         case 5 -> atlas.create(mc);
 +         case 6 -> armor=!armor;
 +         case 7 -> tool=!tool;
-+         case 8 -> {totem=!totem;totemGate.reset();}
++         case 8 -> {if(mining)return;totem=!totem;totemGate.reset();}
 +         case 9 -> flight=!flight;
 +         case 14 -> equip=!equip;
 +         case 15 -> crystal=!crystal;
@@ -1219,6 +1220,7 @@ index 00000000..79aaf551
 +      fighter=null;duel=eating=false;
 +   }
 +   private void toggleDuel(Minecraft mc){
++      if(mining){notifyUser("Stop miner first");return;}
 +      if(duel){stopDuel();notifyUser("PvP Bot stopped");return;}
 +      if(mc.player==null||mc.level==null){
 +         notifyUser("Join a world first");return;
@@ -1420,20 +1422,148 @@ index 00000000..79aaf551
 +         mc.gameMode.attack(p,target);p.swing(InteractionHand.MAIN_HAND);attacks++;phase="Strike";
 +      }
 +   }
++   private boolean mining,previousTotem,feeding;
++   private final EnumSet<Ore> mineOres=EnumSet.of(Ore.DEBRIS);
++   private final int[] durations={1,5,15,30,60,120,240};
++   private int duration=2,finish,minerSlot,stuck,missingTotem;
++   private long deadline,logoutAt;
++   private String command="home 1",minerState="Idle";
++   private Direction heading;
++   private BlockPos digging;
++   private int mined;
++   private void endMine(Minecraft mc,String reason,boolean complete){
++      if(!mining)return;
++      mining=feeding=false;releaseKeys();totem=previousTotem;totemGate.reset();
++      Classic.autoTotem=totem;
++      if(mc.gameMode!=null)mc.gameMode.stopDestroyBlock();
++      if(mc.player!=null)mc.player.getInventory().setSelectedSlot(minerSlot);
++      minerState=reason+" / "+mined+" blocks";notifyUser(minerState);
++      if(complete&&mc.player!=null&&finish!=0){
++         if(finish==2&&!command.isBlank())mc.player.connection.sendCommand(command.trim());
++         logoutAt=net.minecraft.util.Util.getMillis()+(finish==2?3000:1);
++      }
++   }
++   private boolean editingCommand(){return Minecraft.getInstance().gui.screen() instanceof Panel panel&&panel.editing;}
++   private void startMine(Minecraft mc){
++      if(mining){endMine(mc,"Stopped",false);return;}
++      if(duel||camera!=null||mc.player==null||mc.level==null||logoutAt!=0){notifyUser("Stop other bots first");return;}
++      if(editingCommand()){notifyUser("Confirm command with Enter");return;}
++      if(finish==2&&command.isBlank()){notifyUser("Set a command first");return;}
++      minerSlot=mc.player.getInventory().getSelectedSlot();heading=mc.player.getDirection();
++      previousTotem=totem;totem=mining=true;stuck=mined=missingTotem=0;digging=null;minerState="Starting";
++      deadline=net.minecraft.util.Util.getMillis()+60000L*durations[duration];mc.gui.setScreen(null);
++   }
++   private boolean danger(ClientLevel w,BlockPos b){
++      if(!w.hasChunkAt(b))return true;
++      var state=w.getBlockState(b);
++      return !state.getFluidState().isEmpty()||state.is(Blocks.FIRE)||state.is(Blocks.SOUL_FIRE)
++         ||state.is(Blocks.MAGMA_BLOCK)||state.is(Blocks.POWDER_SNOW)||state.is(Blocks.CACTUS)
++         ||state.getBlock() instanceof net.minecraft.world.level.block.FallingBlock;
++   }
++   private boolean clearToDig(ClientLevel w,BlockPos b){
++      if(danger(w,b)||w.getBlockEntity(b)!=null)return false;
++      for(var face:Direction.values())if(danger(w,b.relative(face)))return false;
++      return true;
++   }
++   private void mineTick(Minecraft mc){
++      releaseKeys();
++      var p=mc.player;var w=mc.level;var now=net.minecraft.util.Util.getMillis();
++      if(p==null||w==null||mc.gameMode==null||!p.isAlive()||p.isSpectator()||p.getHealth()<=8||p.isOnFire()||p.isInWater()||p.isInLava()||camera!=null){
++         endMine(mc,"Danger",false);return;
++      }
++      if(now>=deadline){endMine(mc,"Time up",true);return;}
++      if(mc.gui.screen()!=null||!mc.isWindowActive()||p.containerMenu!=p.inventoryMenu||mc.isPaused()){
++         minerState="Paused";return;
++      }
++      var inv=p.getInventory();
++      if(inv.getFreeSlot()<0){endMine(mc,"Inventory full",false);return;}
++      if(!p.getOffhandItem().is(Items.TOTEM_OF_UNDYING)){
++         if(!p.getOffhandItem().isEmpty()||++missingTotem>40){endMine(mc,"Equip a totem",false);return;}
++         minerState="Equipping totem";assist(mc);return;
++      }
++      missingTotem=0;
++      if(p.isUsingItem()){if(feeding)press(mc.options.keyUse);return;}
++      feeding=false;
++      if(p.getFoodData().getFoodLevel()<=14){
++         for(int i=0;i<9;i++){
++            var food=inv.getItem(i);
++            if(food.is(Items.BREAD)||food.is(Items.COOKED_BEEF)||food.is(Items.GOLDEN_CARROT)||food.is(Items.COOKED_PORKCHOP)||food.is(Items.BAKED_POTATO)){
++               inv.setSelectedSlot(i);
++               feeding=mc.gameMode.useItem(p,InteractionHand.MAIN_HAND).consumesAction();
++               if(feeding){press(mc.options.keyUse);minerState="Eating";return;}
++            }
++         }
++         endMine(mc,"Need food",false);return;
++      }
++      if(!p.onGround()){minerState="Waiting for ground";return;}
++      var feet=p.blockPosition();var next=feet.relative(heading);
++      if(digging!=null&&w.isEmptyBlock(digging)){mined++;digging=null;stuck=0;}
++      if(++stuck>180){endMine(mc,"Path blocked",false);return;}
++      BlockPos goal=null;double nearest=16;
++      for(var b:BlockPos.betweenClosed(feet.offset(-3,0,-3),feet.offset(3,2,3))){
++         var state=w.getBlockState(b);
++         boolean ore=false;
++         for(var kind:mineOres)for(var block:kind.blocks)if(state.is(block))ore=true;
++         if(!ore)continue;
++         var point=Vec3.atCenterOf(b);double dist=p.getEyePosition().distanceToSqr(point);
++         if(dist>=nearest||!clearToDig(w,b))continue;
++         var hit=w.clip(new net.minecraft.world.level.ClipContext(p.getEyePosition(),point,net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,p));
++         if(hit.getBlockPos().equals(b)){nearest=dist;goal=b.immutable();}
++      }
++      if(goal==null){
++         if(!w.getBlockState(next.below()).isFaceSturdy(w,next.below(),Direction.UP)||danger(w,next.below())||danger(w,next)||danger(w,next.above())||danger(w,next.above(2))){
++            endMine(mc,"Unsafe path",false);return;
++         }
++         if(!w.isEmptyBlock(next.above()))goal=next.above();
++         else if(!w.isEmptyBlock(next))goal=next;
++         else{
++            p.setYRot(heading.toYRot());p.setXRot(0);
++            if(!feet.equals(lastFeet)){lastFeet=feet;stuck=0;}
++            press(mc.options.keyUp);minerState="Tunneling";return;
++         }
++         if(!clearToDig(w,goal)){endMine(mc,"Unsafe block",false);return;}
++      }
++      var state=w.getBlockState(goal);
++      int choice=-1;float speed=0;
++      for(int i=0;i<9;i++){
++         var pick=inv.getItem(i);
++         if(!pick.is(net.minecraft.tags.ItemTags.PICKAXES)||pick.getMaxDamage()-pick.getDamageValue()<=10||!pick.isCorrectToolForDrops(state))continue;
++         if(pick.getDestroySpeed(state)>speed){choice=i;speed=pick.getDestroySpeed(state);}
++      }
++      if(choice<0||state.getDestroySpeed(w,goal)<0){endMine(mc,"Check pick or block",false);return;}
++      inv.setSelectedSlot(choice);
++      Vec3 delta=Vec3.atCenterOf(goal).subtract(p.getEyePosition());
++      p.setYRot((float)Math.toDegrees(Math.atan2(-delta.x,delta.z)));
++      p.setXRot((float)-Math.toDegrees(Math.atan2(delta.y,Math.hypot(delta.x,delta.z))));
++      minerState="Mining";
++      if(mc.hitResult instanceof BlockHitResult hit&&hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK&&hit.getBlockPos().equals(goal)){
++         digging=goal;press(mc.options.keyAttack);
++      }
++   }
++   private BlockPos lastFeet;
 +   void tick(Minecraft mc){
 +      if(!loaded)restore();
 +      var p=mc.player;
 +      if(fireRequested&&!privateGame(mc))fireRequested=false;
 +      if(session!=mc.level){
++         logoutAt=0;
 +         if(session!=null) clear();
 +         session=mc.level; if(session!=null)loadMarks(mc);
 +      }
 +      if(p!=null&&mc.level!=null)atlas.tick(mc);
++      if(logoutAt!=0){
++         if(net.minecraft.util.Util.getMillis()>=logoutAt){
++            logoutAt=0;if(mc.level!=null)mc.level.disconnect(Component.literal("Mining complete"));
++         }
++         return;
++      }
++      if(mining)totem=true;
 +      if(!totem||p!=totemPlayer||seenPops!=Classic.localPops||p==null||!p.isAlive()){
 +         totemGate.reset();totemPlayer=p;seenPops=Classic.localPops;
 +      }
 +      Classic.autoTotem=totem;
 +      plans.tick(mc,scope);
++      if(mining){mineTick(mc);return;}
 +      if(duel){if(p!=null&&mc.level!=null&&camera==null)assist(mc);fight(mc);return;}
 +      Classic.update(mc,players);
 +      if(mc.level==null||mc.player==null)return;
@@ -1463,6 +1593,8 @@ index 00000000..79aaf551
 +      for(Ore o:selected)for(Block b:o.blocks)lookup.put(b,o);
 +   }
 +   void clear(){
++      logoutAt=0;
++      if(mining)endMine(Minecraft.getInstance(),"World changed",false);
 +      if(duel)notifyUser("PvP Bot stopped / world changed");
 +      stopDuel();
 +      plans.leave(); try{net.lax1dude.eaglercraft.v1_8.EagRuntime.setStorage("voice.end",new byte[]{1});}catch(Exception ignored){}
@@ -1544,7 +1676,9 @@ index 00000000..79aaf551
 +         offX+=(int)Math.round(dx);offY+=(int)Math.round(dy);rebuildWidgets();return true;
 +      }
 +      public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent e){dragging=false;return super.mouseReleased(e);}
++      private boolean editing;private String backup;
 +      public boolean charTyped(net.minecraft.client.input.CharacterEvent e){
++         if(editing){if(e.isAllowedChatCharacter()&&command.length()<48&&e.codepoint()!=47)command+=e.codepointAsString();rebuildWidgets();return true;}
 +         if(searching&&e.isAllowedChatCharacter()&&filter.length()<24){filter+=e.codepointAsString();scroll=0;rebuildWidgets();return true;}
 +         return super.charTyped(e);
 +      }
@@ -1576,7 +1710,7 @@ index 00000000..79aaf551
 +            default -> switch(c.ordinal()/15){case 0->2;case 1,2->6;case 3,4,9->3;default->4;};
 +         };
 +      }
-+      private void change(int tab){filter="";searching=stars=false;detail=null;page=tab;scroll=0;pending=null;binding=-1;}
++      private void change(int tab){if(editing){editing=false;command=backup;}filter="";searching=stars=false;detail=null;page=tab;scroll=0;pending=null;binding=-1;}
 +      private void move(int rows){
 +         scroll=Math.max(0,Math.min(maxScroll,scroll+rows));pending=null;binding=-1;rebuildWidgets();
 +      }
@@ -1588,10 +1722,19 @@ index 00000000..79aaf551
 +         entries.clear();
 +         int origin=page;
 +         boolean all=stars||searching||!filter.isEmpty();
-+         for(int section=2;section<=7;section++){
++         for(int section=2;section<=8;section++){
 +         if(all?section==5:section!=origin)continue;
 +         page=section;
 +         switch(page){
++            case 8 -> {
++               entry(mining?"Stop miner":"Start miner",mining,"Face tunnel direction. F6 stops. Keep client open.",()->startMine(minecraft));
++               entry(durations[duration]+" min",false,"Set duration before starting",()->{if(!mining)duration=(duration+1)%durations.length;});
++               entry(finish==0?"Stop":finish==1?"Log out":"Cmd + exit",false,"At timeout only. Command sends once then disconnects.",()->{if(!mining)finish=(finish+1)%3;});
++               entry((editing?"Edit ":"")+"/"+command,editing,"Type command without slash. Enter saves, Esc cancels.",()->{if(!mining){backup=command;editing=true;searching=false;}});
++               entry("Auto Totem",true,"Required. Keep offhand clear or equip totem.",()->{});
++               entry("Blocks "+mined,false,minerState,()->{});
++               for(Ore ore:Ore.values())entry(ore.label,mineOres.contains(ore),"Prioritize exposed ore in reach",()->{if(!mining&&!mineOres.remove(ore))mineOres.add(ore);});
++            }
 +            case 7 -> boost();
 +            case 2 -> {
 +               entry("PvP Bot",duel,"F6 stops the bot. Follow server rules.",()->toggleDuel(minecraft));
@@ -1649,7 +1792,7 @@ index 00000000..79aaf551
 +      Panel(){super(Component.literal("CarbonClient"));}
 +      private void row(int x,int y,int w,String name,boolean enabled,int color,Runnable action){
 +         var face=this.font;
-+         addRenderableWidget(new Button(left+x,top+y,w,20,Component.literal(name),
++         addRenderableWidget(new Button(left+x,top+y,w,x==10?16:20,Component.literal(name),
 +            b->{action.run();save();if(minecraft.gui.screen()==this)rebuildWidgets();},supplier->supplier.get()){
 +            public void playDownSound(net.minecraft.client.sounds.SoundManager sm){
 +               if(Classic.ClickGUISounds.on)sm.play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK,1.45f));
@@ -1657,8 +1800,8 @@ index 00000000..79aaf551
 +            }
 +            protected void extractContents(GuiGraphicsExtractor g,int mx,int my,float dt){
 +               int x=getX(),y=getY(),end=x+getWidth();
-+               g.fill(x,y,end,y+20,isHoveredOrFocused()?0xff283948:enabled?(MINT&0xffffff)|0x44000000:0xaa141e29);
-+               g.fill(x,y,x+2,y+20,enabled?(color==0?MINT:color):0xff242f3a);
++               g.fill(x,y,end,y+getHeight(),isHoveredOrFocused()?0xff283948:enabled?(MINT&0xffffff)|0x44000000:0xaa141e29);
++               g.fill(x,y,x+2,y+getHeight(),enabled?(color==0?MINT:color):0xff242f3a);
 +               boolean compact=detail==null&&page>=2&&getX()>=left+110&&getY()<top+bottom();
 +               int available=getWidth()-(compact?9:color==0?21:30);
 +               String label=getMessage().getString();
@@ -1693,8 +1836,8 @@ index 00000000..79aaf551
 +         left=Math.max(0,Math.min(width-310,width/2-155+offX));
 +         top=Math.max(0,Math.min(height-bottom()-36,(height-bottom()-36)/2+offY));
 +         if(detail!=null){context();return;}
-+         String[] tabs={"X-ray","Terrain","Combat","Utility","Visual","Keys","Movement","HUD + Boost"};
-+         for(int i=0;i<tabs.length;i++){int id=i;row(10,30+i*18,90,tabs[i],page==i,0,()->change(id));}
++         String[] tabs={"X-ray","Terrain","Combat","Utility","Visual","Keys","Movement","HUD + Boost","Bots"};
++         for(int i=0;i<tabs.length;i++){int id=i;row(10,30+i*16,90,tabs[i],page==i,0,()->change(id));}
 +         row(10,174,90,"Schematics",false,0,()->plans.open(minecraft));
 +         if(page>=2){listControls();return;}
 +         if(page==0){
@@ -1718,6 +1861,12 @@ index 00000000..79aaf551
 +         }
 +      }
 +      public boolean keyPressed(net.minecraft.client.input.KeyEvent event){
++         if(editing){
++            if(event.key()==256){command=backup;editing=false;}
++            else if(event.key()==257)editing=false;
++            else if(event.key()==259&&!command.isEmpty())command=command.substring(0,command.length()-1);
++            rebuildWidgets();return true;
++         }
 +         if(detail!=null&&event.key()==256){detail=null;rebuildWidgets();return true;}
 +         if(searching){
 +            if(event.key()==256){filter="";searching=false;}
@@ -1855,8 +2004,9 @@ index 00000000..79aaf551
 +         BlockPos pos=mc.player.blockPosition();
 +         g.text(mc.font,"XYZ  "+pos.getX()+"  "+pos.getY()+"  "+pos.getZ(),6,19,0xFFE3EBF4);
 +      }
++      if(mining)g.text(mc.font,"Miner / "+minerState+" / "+Math.max(0,(deadline-net.minecraft.util.Util.getMillis())/1000)+"s / "+mined+" blocks / F6 stop",6,45,0xFF69F3D4);
 +      if(duel)g.text(mc.font,"PvP Bot / "+duelMode+" / "+phase+" / "+attacks+" attacks / F6 stop",6,45,0xFF69F3D4);
-+      if(!duel&&aura)g.text(mc.font,"Kill Aura",6,32,0xFFFFB066);
++      if(!mining&&!duel&&aura)g.text(mc.font,"Kill Aura",6,32,0xFFFFB066);
 +      if(world==null)return;
 +      if(world!=mc.level){clear();return;}
 +      long now=net.minecraft.util.Util.getMillis();
