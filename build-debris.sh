@@ -798,7 +798,7 @@ new file mode 100644
 index 00000000..79aaf551
 --- /dev/null
 +++ b/game/src/main/java/net/minecraft/client/gui/DebrisOverlay.java
-@@ -0,0 +1,1487 @@
+@@ -0,0 +1,1586 @@
 +package net.minecraft.client.gui;
 +import net.minecraft.world.item.*;
 +import net.minecraft.world.entity.EquipmentSlot;
@@ -1218,7 +1218,7 @@ index 00000000..79aaf551
 +   private void stopDuel(){
 +      releaseKeys();
 +      if(fighter!=null)fighter.getInventory().setSelectedSlot(originalSlot);
-+      fighter=null;duel=false;plan=null;using="";guardUntil=guardAfter=buffAfter=launchAfter=landingUntil=waitUntil=0;
++      duelTarget=null;lastSeen=null;resetAfter=followUntil=recoverUntil=spawnUntil=breakUntil=0;lastCrystal=-1;fighter=null;duel=false;plan=null;using="";guardUntil=guardAfter=buffAfter=launchAfter=landingUntil=waitUntil=0;
 +   }
 +   private void toggleDuel(Minecraft mc){
 +      if(mining){notifyUser("Stop miner first");return;}
@@ -1324,7 +1324,8 @@ index 00000000..79aaf551
 +      aimAt(Vec3.atBottomCenterOf(support.above()));
 +      if(!useFace(mc,support.immutable(),Direction.UP))return false;
 +      fighter.swing(InteractionHand.MAIN_HAND);
-+      phase=action;crystalAfter=fighter.tickCount+4;return true;
++      phase=action;crystalAfter=fighter.tickCount+(duelMode==DuelMode.Crystal?1:4);
++      if(action.equals("Place crystal"))spawnUntil=fighter.tickCount+5;return true;
 +   }
 +   private boolean clearCell(ClientLevel w,BlockPos b){
 +      return w.isEmptyBlock(b)&&w.getBlockState(b.below()).isFaceSturdy(w,b.below(),Direction.UP)
@@ -1364,7 +1365,7 @@ index 00000000..79aaf551
 +               if(explosive&&state.is(Blocks.RESPAWN_ANCHOR)&&(glow>=0||state.getValue(net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE)>0)){kind="Anchor";rank-=5;}
 +               else if(empty){
 +                  boolean crystal=end>=0&&obs>=0&&self<=3.85&&w.isEmptyBlock(b.above())&&w.getEntities(null,new net.minecraft.world.phys.AABB(b.above()).expandTowards(0,1,0)).isEmpty();
-+                  if(explosive&&anchor>=0&&glow>=0&&(!crystal||p.tickCount>=anchorAfter))kind="Anchor";
++                  if(explosive&&anchor>=0&&glow>=0&&(!crystal||p.tickCount>=anchorAfter&&lastCrystal!=-1))kind="Anchor";
 +                  else if(crystal)kind="Crystal";
 +               }
 +            }
@@ -1405,16 +1406,86 @@ index 00000000..79aaf551
 +      }
 +      plan=null;return false;
 +   }
++   private net.minecraft.world.entity.LivingEntity duelTarget;
++   private int resetAfter,recoverUntil,followUntil,spawnUntil,lastCrystal=-1,breakUntil;
++   private Vec3 lastSeen;
++   private boolean eligible(Minecraft mc,net.minecraft.world.entity.LivingEntity e){
++      if(e==null||e==fighter||!e.isAlive()||e.isRemoved()||e.isSpectator()||!e.isAttackable()||fighter.isAlliedTo(e)||!Classic.valid(mc,e))return false;
++      return e instanceof net.minecraft.world.entity.player.Player player?players&&!player.isCreative():e instanceof net.minecraft.world.entity.monster.Enemy;
++   }
++   private void track(Minecraft mc){
++      var p=fighter;
++      if(!eligible(mc,duelTarget)){
++         duelTarget=null;lastSeen=null;followUntil=0;plan=null;
++         double nearest=144;
++         for(var e:mc.level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,p.getBoundingBox().inflate(12))){
++            double d=p.distanceToSqr(e);
++            if(d<nearest&&eligible(mc,e)&&p.hasLineOfSight(e)){duelTarget=e;nearest=d;}
++         }
++      }
++      if(duelTarget!=null){
++         if(lastSeen!=null&&lastSeen.distanceTo(duelTarget.position())>5&&p.distanceTo(duelTarget)>7){
++            followUntil=p.tickCount+45;plan=null;
++         }
++         lastSeen=duelTarget.position();
++      }
++   }
++   private boolean pearl(Minecraft mc,boolean flee){
++      var p=fighter;
++      int slot=hot(Items.ENDER_PEARL);
++      if(slot<0||p.tickCount<pearlAfter||p.getHealth()+p.getAbsorptionAmount()<=6||p.getCooldowns().isOnCooldown(p.getInventory().getItem(slot)))return false;
++      Vec3 diff=duelTarget.position().subtract(p.position());
++      double len=Math.hypot(diff.x,diff.z);
++      if(len<.1||!flee&&len<7)return false;
++      var dir=new Vec3(diff.x/len,0,diff.z/len).scale(flee?-1:1);
++      var w=mc.level;
++      for(double angle:new double[]{0,.45,-.45}){
++         for(double dist=flee?15:Math.min(28,len-1.5);dist>=6;dist-=3){
++            var goal=p.position().add(dir.yRot((float)angle).scale(dist));
++            for(int dy:new int[]{0,1,-1,2,-2}){
++               var b=BlockPos.containing(goal).offset(0,dy,0);
++               if(!w.isEmptyBlock(b)||!w.isEmptyBlock(b.above()))continue;
++               var ground=w.getBlockState(b.below());
++               if(!ground.isFaceSturdy(w,b.below(),Direction.UP)||ground.is(Blocks.MAGMA_BLOCK)||ground.is(Blocks.CAMPFIRE)||ground.is(Blocks.CACTUS))continue;
++               var point=Vec3.atBottomCenterOf(b).add(0,.1,0);
++               var eye=p.getEyePosition();
++               double arc=point.subtract(eye).horizontalDistanceSqr()*.0078;
++               var mid=eye.lerp(point,.5).add(0,arc*.25,0);
++               if(!clearRay(w,eye,mid)||!clearRay(w,mid,point))continue;
++               if(!equipSlot(mc,slot))return true;
++               aimAt(point.add(0,arc,0));
++               if(!mc.gameMode.useItem(p,InteractionHand.MAIN_HAND).consumesAction())return false;
++               p.swing(InteractionHand.MAIN_HAND);pearlAfter=p.tickCount+25;followUntil=0;
++               phase=flee?"Escape pearl":"Follow pearl";return true;
++            }
++         }
++      }
++      return false;
++   }
++   private boolean clearRay(ClientLevel w,Vec3 a,Vec3 b){
++      return w.clip(new net.minecraft.world.level.ClipContext(a,b,net.minecraft.world.level.ClipContext.Block.COLLIDER,
++         net.minecraft.world.level.ClipContext.Fluid.NONE,fighter)).getType()==net.minecraft.world.phys.HitResult.Type.MISS;
++   }
++   private static boolean incoming(double height,double vertical,double x,double z,double vx,double vz){
++      if(height<1||vertical>=0)return false;
++      double t=Math.min(24,(vertical+Math.sqrt(vertical*vertical+.16*height))/.08);
++      return Math.hypot(x,z)<5||Math.hypot(x+t*vx,z+t*vz)<5;
++   }
 +   private boolean dodge(Minecraft mc){
 +      var p=fighter;
-+      for(var e:mc.level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,p.getBoundingBox().inflate(5,12,5))){
-+         if(e==p||!e.isAlive()||!e.getMainHandItem().is(Items.MACE)||e.getY()<p.getY()+1||(e.getDeltaMovement().y>=0&&e.getY()>=e.yOld))continue;
++      for(var e:mc.level.players()){
++         if(!eligible(mc,e))continue;
++         var v=e.getDeltaMovement();
++         double y=Math.min(v.y,e.getY()-e.yOld);
++         if(!e.getMainHandItem().is(Items.MACE)&&!(e==duelTarget&&y<-.55))continue;
++         if(!incoming(e.getY()-p.getY(),y,e.getX()-p.getX(),e.getZ()-p.getZ(),e.getX()-e.xOld,e.getZ()-e.zOld))continue;
 +         aimAt(e.position());
 +         for(int side:new int[]{1,-1,0}){
 +            if(!stepSafe(mc,-1,side))continue;
 +            press(mc.options.keyDown);
 +            if(side!=0)press(side>0?mc.options.keyLeft:mc.options.keyRight);
-+            guard(mc);phase="Dodge mace";return true;
++            if(!p.isUsingItem()&&e.getY()-p.getY()<9&&p.tickCount>=waitUntil)guard(mc);
++            phase="Dodge mace";return true;
 +         }
 +      }
 +      return false;
@@ -1423,12 +1494,14 @@ index 00000000..79aaf551
 +      var p=fighter;var w=mc.level;
 +      if(p.tickCount<crystalAfter)return false;
 +      for(var c:w.getEntitiesOfClass(net.minecraft.world.entity.boss.enderdragon.EndCrystal.class,e.getBoundingBox().inflate(3))){
-+         if(p.distanceTo(c)>e.distanceTo(c)+1&&p.isWithinEntityInteractionRange(c,0.0)&&p.hasLineOfSight(c)){
++         if((c.getId()!=lastCrystal||p.tickCount>=breakUntil)&&p.distanceTo(c)>e.distanceTo(c)+.7&&p.isWithinEntityInteractionRange(c,0.0)&&p.hasLineOfSight(c)){
 +            aimAt(c.position());mc.gameMode.attack(p,c);p.swing(InteractionHand.MAIN_HAND);
-+            plan=null;attacks++;crystalAfter=p.tickCount+6;phase="Detonate";return true;
++            lastCrystal=c.getId();breakUntil=p.tickCount+4;spawnUntil=0;plan=null;attacks++;crystalAfter=p.tickCount+1;phase="Detonate";return true;
 +         }
 +      }
-+      if(slot<0||plan!=null||hot(Items.OBSIDIAN)>=0&&fighter.tickCount>=anchorAfter&&hot(Items.RESPAWN_ANCHOR)>=0&&hot(Items.GLOWSTONE)>=0&&!w.environmentAttributes().getValue(net.minecraft.world.attribute.EnvironmentAttributes.RESPAWN_ANCHOR_WORKS,e.blockPosition()))return false;
++      if(p.tickCount<spawnUntil){phase="Waiting for crystal";return true;}
++      if(slot<0||plan!=null)return false;
++      BlockPos pick=null;double bestScore=Double.MAX_VALUE;
 +      BlockPos base=e.blockPosition().below();
 +      for(var b:BlockPos.betweenClosed(base.offset(-2,-1,-2),base.offset(2,2,2))){
 +         var state=w.getBlockState(b);
@@ -1437,14 +1510,12 @@ index 00000000..79aaf551
 +         if(p.position().distanceTo(point)<=e.position().distanceTo(point)+1
 +            ||p.getEyePosition().distanceTo(point)>p.blockInteractionRange()
 +            ||!w.getEntities(p,new net.minecraft.world.phys.AABB(b.above()).expandTowards(0,1,0)).isEmpty())continue;
-+         if(p.position().distanceTo(point)>3.85)continue;
-+         if(!equipSlot(mc,slot))return true;
-+         aimAt(point);
-+         if(useFace(mc,b.immutable(),Direction.UP)){
-+            p.swing(InteractionHand.MAIN_HAND);phase="Place crystal";crystalAfter=p.tickCount+4;return true;
-+         }
++         double self=p.position().distanceTo(point),dist=e.position().distanceTo(point);
++         if(self>3.85||self<2.5||dist>2.6)continue;
++         double score=dist-.24*self;
++         if(score<bestScore){bestScore=score;pick=b.immutable();}
 +      }
-+      return false;
++      return pick!=null&&placeAction(mc,slot,pick,"Place crystal");
 +   }
 +   private void fight(Minecraft mc){
 +      releaseKeys();
@@ -1455,13 +1526,15 @@ index 00000000..79aaf551
 +      if(mc.gui.screen()!=null||mc.isPaused()||!mc.isWindowActive()||p.containerMenu!=p.inventoryMenu||p.isPassenger()){
 +         using="";phase="Paused";return;
 +      }
++      track(mc);
++      boolean evading=duelMode==DuelMode.Mace&&!mc.options.keyAttack.isDown()&&!mc.options.keyUse.isDown()&&(!p.isUsingItem()||!using.isEmpty())&&dodge(mc);
 +      if(!using.isEmpty()&&p.isUsingItem()){
 +         if(using.equals("Blocking")&&p.tickCount>=guardUntil)mc.gameMode.releaseUsingItem(p);
 +         else{press(mc.options.keyUse);phase=using;return;}
 +      }
 +      using="";
 +      if(p.isUsingItem()||mc.options.keyUse.isDown()||mc.options.keyAttack.isDown()||!p.inventoryMenu.getCarried().isEmpty()){phase="Manual";return;}
-+      if(p.tickCount<waitUntil)return;
++      if(evading||p.tickCount<waitUntil)return;
 +      var inv=p.getInventory();
 +      int sword=-1,apple=-1,end=-1;
 +      for(int i=0;i<36;i++){
@@ -1471,36 +1544,62 @@ index 00000000..79aaf551
 +         if(end<0&&item.is(Items.END_CRYSTAL))end=i;
 +      }
 +      if(p.tickCount<escapeUntil){if(planBlast!=null)aimAt(Vec3.atCenterOf(planBlast));steer(mc,0,true);phase="Evade TNT";return;}
-+      if(duelMode==DuelMode.Mace&&dodge(mc))return;
++      var target=duelTarget;
++      double best=target==null?Double.MAX_VALUE:p.distanceToSqr(target);
++      if(duelMode==DuelMode.Crystal&&target!=null&&p.getHealth()<=Math.max(10,style.healAt)&&p.tickCount>=resetAfter){
++         plan=null;spawnUntil=0;
++         if(best<64&&pearl(mc,true)){
++            if(p.tickCount>=waitUntil){recoverUntil=p.tickCount+48;resetAfter=p.tickCount+85;}
++            return;
++         }
++         recoverUntil=p.tickCount+40;resetAfter=p.tickCount+80;
++      }
 +      if(apple<0)apple=hot(Items.ENCHANTED_GOLDEN_APPLE);
-+      if(p.getHealth()<=style.healAt&&apple>=0&&p.tickCount>=healAfter){
++      if(p.tickCount<recoverUntil&&p.tickCount>=healAfter&&p.getHealth()<=Math.max(10,style.healAt)){
++         for(int i=0;i<36;i++){
++            var item=inv.getItem(i);
++            if(!item.is(Items.SPLASH_POTION)&&!item.is(Items.POTION))continue;
++            var contents=item.get(net.minecraft.core.component.DataComponents.POTION_CONTENTS);
++            if(contents==null||p.getCooldowns().isOnCooldown(item))continue;
++            boolean heal=false,safe=true;
++            for(var fx:contents.getAllEffects()){
++               if(!fx.getEffect().value().isBeneficial())safe=false;
++               if(fx.getEffect().equals(MobEffects.INSTANT_HEALTH))heal=true;
++            }
++            if(!heal||!safe)continue;
++            if(!equipSlot(mc,i))return;
++            if(item.is(Items.SPLASH_POTION))p.setXRot(90);
++            if(holdUse(mc,InteractionHand.MAIN_HAND,"Healing potion")){healAfter=p.tickCount+14;return;}
++         }
++      }
++      if((p.getHealth()<=style.healAt||p.tickCount<recoverUntil&&p.getHealth()<=10)&&apple>=0&&p.tickCount>=healAfter){
 +         if(!equipSlot(mc,apple))return;
 +         if(mc.gameMode.useItem(p,InteractionHand.MAIN_HAND).consumesAction()){
 +            using="Healing";press(mc.options.keyUse);healAfter=p.tickCount+38;phase="Healing";return;
 +         }
 +      }
-+      net.minecraft.world.entity.LivingEntity target=null;
-+      double best=12*12;
-+      for(var e:mc.level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,p.getBoundingBox().inflate(12))){
-+         if(e==p||!e.isAlive()||e.isSpectator()||!e.isAttackable()||p.isAlliedTo(e)||!Classic.valid(mc,e))continue;
-+         if(e instanceof net.minecraft.world.entity.player.Player other){
-+            if(!players||other.isCreative())continue;
-+         }else if(!(e instanceof net.minecraft.world.entity.monster.Enemy))continue;
-+         double d=p.distanceToSqr(e);
-+         if(d<best&&p.hasLineOfSight(e)){target=e;best=d;}
++      if(target!=null&&p.tickCount<recoverUntil){
++         aimAt(target.getEyePosition());
++         if(best<64)steer(mc,0,true);
++         phase="Recover";return;
 +      }
 +      if(plan!=null&&(p.tickCount>=planEnd||target==null||target.getId()!=opponent))plan=null;
-+      if(p.tickCount>=crystalAfter&&plan==null&&p.tickCount>=landingUntil&&buff(mc,best<25&&attacks>0&&p.getHealth()<=style.healAt))return;
++      if(p.tickCount>=crystalAfter&&plan==null&&p.tickCount>=landingUntil&&buff(mc,best<25&&(attacks>0||p.getHealth()<=style.healAt)))return;
 +      if(target==null){plan=null;phase=players?"Searching":"Searching / Players OFF";return;}
 +      aimAt(target.getEyePosition());
 +      double range=Math.sqrt(best);
-+      if(duelMode==DuelMode.Crystal&&range>8&&p.tickCount>=pearlAfter&&p.getHealth()>style.healAt){
-+         int pearl=hot(Items.ENDER_PEARL);
-+         if(pearl>=0){
-+            if(!equipSlot(mc,pearl))return;
-+            aimAt(target.position().add(0,.45,0));
-+            pearlAfter=p.tickCount+60;
-+            if(mc.gameMode.useItem(p,InteractionHand.MAIN_HAND).consumesAction()){phase="Pearl";return;}
++      if((p.tickCount<followUntil||range>9)&&p.getHealth()>Math.max(10,style.healAt)&&pearl(mc,false))return;
++      aimAt(target.getEyePosition());
++      if(!p.hasLineOfSight(target)){steer(mc,range,false);phase="Pursue";return;}
++      if(p.tickCount>=spawnUntil&&target.isBlocking()&&target.getUseItem().is(Items.SHIELD)&&p.isWithinEntityInteractionRange(target,0)){
++         for(int i=0;i<36;i++){
++            if(!inv.getItem(i).is(net.minecraft.tags.ItemTags.AXES))continue;
++            if(!equipSlot(mc,i))return;
++            phase="Break shield";
++            if(p.getAttackStrengthScale(0)>=.9f){
++               mc.gameMode.attack(p,target);p.swing(InteractionHand.MAIN_HAND);attacks++;
++            }
++            return;
 +         }
 +      }
 +      if((duelMode==DuelMode.Crystal||duelMode==DuelMode.TNTMinecart)&&range<6&&p.getHealth()>style.healAt){
